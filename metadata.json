@@ -1,0 +1,6 @@
+{
+  "name": "Live 16D",
+  "description": "System-wide 16D spatial audio engine with room and stadium reverb, adjustable echo delay and decay, persistent background service, and ADB permission diagnostics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

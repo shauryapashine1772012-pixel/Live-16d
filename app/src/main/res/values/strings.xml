@@ -1,0 +1,14 @@
+<resources>
+    <string name="app_name">Live 16D</string>
+    <string name="notification_channel_name">Live 16D Audio Engine</string>
+    <string name="notification_channel_desc">Keeps room reverb, stadium reverb, and 16D spatializer active across apps</string>
+    <string name="notification_title_active">Live 16D Engine Active</string>
+    <string name="notification_title_paused">Live 16D Engine Paused</string>
+    <string name="notification_action_pause">Pause</string>
+    <string name="notification_action_resume">Resume</string>
+    <string name="notification_action_stop">Stop</string>
+    <string name="nav_stage">Stage</string>
+    <string name="nav_reverb">Reverb</string>
+    <string name="nav_presets">Presets</string>
+    <string name="nav_system">System</string>
+</resources>
