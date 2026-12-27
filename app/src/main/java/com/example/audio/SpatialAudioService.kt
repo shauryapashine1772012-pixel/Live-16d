@@ -17,12 +17,25 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 /**
- * Persistent foreground service keeping Hexa16D audio effects running across all apps.
- * Declares foregroundServiceType="mediaPlayback" for Android 14+ policy compliance.
+ * Persistent foreground service keeping Live 16D audio effects running across all apps.
+ * Combines broadcast session capture with automatic ADB `dumpsys audio` polling (when
+ * android.permission.DUMP is granted) so YouTube, Spotify, Instagram, Chrome & games
+ * all receive live 16D panning, EQ, bass, virtualizer, and reverb effects.
  */
 class SpatialAudioService : Service() {
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var scanJob: Job? = null
 
     private val sessionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -63,6 +76,7 @@ class SpatialAudioService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                stopScannerLoop()
                 val updated = GlobalAudioEngine.params.value.copy(engineEnabled = false)
                 GlobalAudioEngine.updateParams(updated)
                 GlobalAudioEngine.setServiceRunning(false)
@@ -73,12 +87,21 @@ class SpatialAudioService : Service() {
             ACTION_TOGGLE -> {
                 val current = GlobalAudioEngine.params.value
                 GlobalAudioEngine.updateParams(current.copy(engineEnabled = !current.engineEnabled))
+                if (GlobalAudioEngine.params.value.engineEnabled) {
+                    startScannerLoop()
+                } else {
+                    stopScannerLoop()
+                }
+            }
+            ACTION_SCAN_NOW -> {
+                serviceScope.launch { runSingleScan() }
             }
             ACTION_REFRESH -> {
                 // Just refresh notification text
             }
             else -> {
                 GlobalAudioEngine.setServiceRunning(true)
+                startScannerLoop()
             }
         }
 
@@ -96,12 +119,38 @@ class SpatialAudioService : Service() {
     }
 
     override fun onDestroy() {
+        stopScannerLoop()
+        serviceScope.cancel()
         runCatching { unregisterReceiver(sessionReceiver) }
         GlobalAudioEngine.setServiceRunning(false)
         super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun startScannerLoop() {
+        if (scanJob?.isActive == true) return
+        scanJob = serviceScope.launch {
+            while (isActive && GlobalAudioEngine.params.value.engineEnabled) {
+                runSingleScan()
+                delay(2500L)
+            }
+        }
+    }
+
+    private fun stopScannerLoop() {
+        scanJob?.cancel()
+        scanJob = null
+    }
+
+    private suspend fun runSingleScan() {
+        val result = AdbSessionScanner.scanActiveSessions(applicationContext)
+        GlobalAudioEngine.updateAdbScanStatus(result.statusText)
+        if (result.sessions.isNotEmpty()) {
+            GlobalAudioEngine.syncDiscoveredSessions(result.sessions)
+            updateNotification()
+        }
+    }
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -178,10 +227,11 @@ class SpatialAudioService : Service() {
     }
 
     companion object {
-        const val CHANNEL_ID = "hexa16d_engine_channel"
+        const val CHANNEL_ID = "live16d_engine_channel"
         const val NOTIFICATION_ID = 1601
         const val ACTION_START = "com.example.audio.ACTION_START"
         const val ACTION_TOGGLE = "com.example.audio.ACTION_TOGGLE"
+        const val ACTION_SCAN_NOW = "com.example.audio.ACTION_SCAN_NOW"
         const val ACTION_REFRESH = "com.example.audio.ACTION_REFRESH"
         const val ACTION_STOP = "com.example.audio.ACTION_STOP"
 
@@ -190,6 +240,14 @@ class SpatialAudioService : Service() {
                 action = ACTION_START
             }
             ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun scanNow(context: Context) {
+            if (!GlobalAudioEngine.runtime.value.serviceRunning) return
+            val intent = Intent(context, SpatialAudioService::class.java).apply {
+                action = ACTION_SCAN_NOW
+            }
+            runCatching { context.startService(intent) }
         }
 
         fun refresh(context: Context) {

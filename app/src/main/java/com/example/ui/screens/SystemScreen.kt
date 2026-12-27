@@ -138,8 +138,29 @@ fun SystemScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     CapabilityChip(
+                        label = "16D Pan",
+                        available = diag.dynamicsAvailable,
+                        modifier = Modifier.weight(1f),
+                    )
+                    CapabilityChip(
+                        label = "Equalizer",
+                        available = diag.equalizerAvailable,
+                        modifier = Modifier.weight(1f),
+                    )
+                    CapabilityChip(
                         label = "EnvReverb",
                         available = diag.envReverbAvailable,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CapabilityChip(
+                        label = "PresetRev",
+                        available = diag.presetReverbAvailable,
                         modifier = Modifier.weight(1f),
                     )
                     CapabilityChip(
@@ -152,6 +173,31 @@ fun SystemScreen(
                         available = diag.bassBoostAvailable,
                         modifier = Modifier.weight(1f),
                     )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Text(
+                            text = "ADB SCAN: ${diag.adbScanStatus}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ElectricCyan,
+                        )
+                        if (diag.diagnosticLog.isNotBlank()) {
+                            Text(
+                                text = "DSP: ${diag.diagnosticLog}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
                 if (diag.activeSessions.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(12.dp))

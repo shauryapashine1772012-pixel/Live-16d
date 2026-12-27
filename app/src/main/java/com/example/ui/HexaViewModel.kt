@@ -233,6 +233,7 @@ class HexaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshDiagnostics() {
+        SpatialAudioService.scanNow(getApplication())
         val diag = AdbDiagnosticsHelper.collect(getApplication(), GlobalAudioEngine.runtime.value)
         _uiState.update { it.copy(diagnostics = diag) }
     }
