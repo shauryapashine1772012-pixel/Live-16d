@@ -214,6 +214,7 @@ class Binaural16DAudioPlayer(
                 var prevL = 0f
                 var prevR = 0f
                 var outScratch = ShortArray(4096)
+                var stereoInScratch = ShortArray(4096)
 
                 while (songRunning.get() && !sawOutputEos) {
                     // Handle pause gracefully without tearing down codec
@@ -308,8 +309,11 @@ class Binaural16DAudioPlayer(
                                         outScratch = ShortArray(estOutFrames * 2 + 256)
                                     }
 
-                                    // Extract interleaved stereo source frames
-                                    val stereoIn = ShortArray(inFrames * 2)
+                                    // Reuse scratch buffer to avoid GC stutters on every decoded frame
+                                    if (stereoInScratch.size < inFrames * 2) {
+                                        stereoInScratch = ShortArray(inFrames * 2 + 256)
+                                    }
+                                    val stereoIn = stereoInScratch
                                     if (channels == 1) {
                                         for (f in 0 until inFrames) {
                                             val s = shortBuf.get(f)

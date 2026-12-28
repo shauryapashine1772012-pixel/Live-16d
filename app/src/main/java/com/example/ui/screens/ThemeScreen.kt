@@ -53,10 +53,10 @@ fun ThemeScreen(
     val previewModel: Any = if (hasCustom) {
         File(state.customWallpaperPath)
     } else {
-        R.drawable.img_aesthetic_wallpaper_1798421395122
+        R.drawable.img_midnight_aurora_wallpaper_1798437449631
     }
     val fallbackPainter = if (LocalInspectionMode.current) {
-        painterResource(R.drawable.img_aesthetic_wallpaper_1798421395122)
+        painterResource(R.drawable.img_midnight_aurora_wallpaper_1798437449631)
     } else null
 
     LazyColumn(
@@ -92,7 +92,7 @@ fun ThemeScreen(
                 StudioSectionHeader(
                     icon = Icons.Rounded.Wallpaper,
                     title = "Background Wallpaper",
-                    subtitle = if (hasCustom) "Custom gallery wallpaper active" else "Default Velvet Dusk silk wallpaper",
+                    subtitle = if (hasCustom) "Custom gallery wallpaper active" else "Default Midnight Aurora liquid glass",
                     accentColor = ElectricCyan,
                 )
                 Spacer(modifier = Modifier.height(12.dp))
@@ -159,7 +159,7 @@ fun ThemeScreen(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "Use Default Silk",
+                                    text = "Use Default Aurora",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = StadiumViolet,
                                 )

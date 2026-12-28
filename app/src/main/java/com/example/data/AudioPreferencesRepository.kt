@@ -73,7 +73,7 @@ class AudioPreferencesRepository(private val context: Context) {
 
         StoredAppState(
             customWallpaperPath = prefs[Keys.CUSTOM_WALLPAPER_PATH] ?: "",
-            wallpaperDim = prefs[Keys.WALLPAPER_DIM] ?: 0.48f,
+            wallpaperDim = prefs[Keys.WALLPAPER_DIM] ?: 0.40f,
             binauralParams = Binaural16DParams(
                 enabled = prefs[Keys.BINAURAL_ENABLED] ?: true,
                 pattern = pattern,

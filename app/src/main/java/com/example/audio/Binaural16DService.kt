@@ -153,7 +153,9 @@ class Binaural16DService : Service() {
                 )
 
                 val projectionManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                val projection = projectionManager.getMediaProjection(resultCode, data)
+                val projection = runCatching {
+                    projectionManager.getMediaProjection(resultCode, data)
+                }.getOrNull()
                 if (projection == null) {
                     releaseWakeLock()
                     notifyStatus(false, false, "Could not start media projection.", false)
@@ -161,8 +163,9 @@ class Binaural16DService : Service() {
                     return START_NOT_STICKY
                 }
 
-                captureEngine?.stop()
+                captureEngine?.stop(nonBlocking = true)
                 captureEngine = LiveCapture16DEngine(
+                    context = this,
                     processor = sharedProcessor,
                     onStateChanged = { running, message, drmSilent ->
                         captureActive = running
@@ -250,7 +253,7 @@ class Binaural16DService : Service() {
     }
 
     override fun onDestroy() {
-        captureEngine?.stop()
+        captureEngine?.stop(nonBlocking = true)
         captureEngine = null
         captureActive = false
         capturePaused = false
@@ -263,7 +266,7 @@ class Binaural16DService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun stopCaptureAndExit() {
-        captureEngine?.stop()
+        captureEngine?.stop(nonBlocking = true)
         captureEngine = null
         captureActive = false
         capturePaused = false

@@ -350,19 +350,6 @@ fun HomeScreen(
             }
         }
 
-        // Lossless / Hi-Res Clarity Enhancer Card
-        item {
-            LosslessSectionCard(
-                lossless = lossless,
-                onToggle = onToggleLossless,
-                onClarityChange = onLosslessClarityChange,
-                onAirChange = onLosslessAirChange,
-                onBassChange = onLosslessBassChange,
-                onWidthChange = onLosslessWidthChange,
-                modifier = Modifier.widthIn(max = 640.dp),
-            )
-        }
-
         // Expanded Lightweight Real-Time Reverb Card
         item {
             ReverbSectionCard(
@@ -508,6 +495,19 @@ fun HomeScreen(
                     testTag = "slider_bass_warmth",
                 )
             }
+        }
+
+        // Lossless / Hi-Res Clarity Enhancer Card (relocated to lowest section)
+        item {
+            LosslessSectionCard(
+                lossless = lossless,
+                onToggle = onToggleLossless,
+                onClarityChange = onLosslessClarityChange,
+                onAirChange = onLosslessAirChange,
+                onBassChange = onLosslessBassChange,
+                onWidthChange = onLosslessWidthChange,
+                modifier = Modifier.widthIn(max = 640.dp),
+            )
         }
     }
 }

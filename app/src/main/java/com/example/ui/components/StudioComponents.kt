@@ -66,7 +66,7 @@ fun LiquidGlassBackdrop(
 ) {
     val glass = LocalLiquidGlass.current
     val previewPainter = if (LocalInspectionMode.current) {
-        painterResource(R.drawable.img_aesthetic_wallpaper_1798421395122)
+        painterResource(R.drawable.img_midnight_aurora_wallpaper_1798437449631)
     } else {
         null
     }
@@ -75,7 +75,7 @@ fun LiquidGlassBackdrop(
             File(path).takeIf { it.exists() && it.length() > 0L }
         }
     }
-    val wallpaperModel: Any = customFile ?: R.drawable.img_aesthetic_wallpaper_1798421395122
+    val wallpaperModel: Any = customFile ?: R.drawable.img_midnight_aurora_wallpaper_1798437449631
     val dim = wallpaperDim.coerceIn(0.15f, 0.85f)
 
     val transition = rememberInfiniteTransition(label = "liquid_wallpaper_glow")
