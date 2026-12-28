@@ -107,7 +107,7 @@ class AudioPreferencesRepository(private val context: Context) {
         )
         StoredAppState(
             params = params,
-            activePresetId = prefs[Keys.ACTIVE_PRESET_ID] ?: "preset_16d_concert",
+            activePresetId = prefs[Keys.ACTIVE_PRESET_ID] ?: "preset_viral_16d_deewane",
             customPresets = decodePresets(prefs[Keys.CUSTOM_PRESETS_JSON]),
             autoStartOnBoot = prefs[Keys.AUTO_START_BOOT] ?: false,
             keepAliveEnabled = prefs[Keys.KEEP_ALIVE] ?: true,

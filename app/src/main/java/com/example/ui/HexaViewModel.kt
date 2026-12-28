@@ -42,7 +42,7 @@ data class HexaUiState(
     val selectedTab: NavTab = NavTab.STAGE,
     val reverbFocusTab: ReverbFocusTab = ReverbFocusTab.STADIUM,
     val params: AudioDspParams = GlobalAudioEngine.params.value,
-    val activePresetId: String = "preset_16d_concert",
+    val activePresetId: String = "preset_viral_16d_deewane",
     val customPresets: List<AudioPreset> = emptyList(),
     val autoStartOnBoot: Boolean = false,
     val keepAliveEnabled: Boolean = true,

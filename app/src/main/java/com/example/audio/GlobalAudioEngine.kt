@@ -326,33 +326,33 @@ private class SessionEffectRack(val sessionId: Int, var packageName: String) {
                             }
                         }
                     } else if (splitActive && bL != null && bR != null) {
-                        // Keep overall input level balanced while opposite frequency bands swing L <-> R
-                        val distDropDb = ((1f - frontBackCos) * 0.5f) * 2.5f
+                        val isViral = params.orbitMode == OrbitMode.VIRAL_16D
+                        val distDropDb = ((1f - frontBackCos) * 0.5f) * (if (isViral) 3.4f else 2.5f)
                         dp.setInputGainbyChannel(0, -distDropDb)
                         dp.setInputGainbyChannel(1, -distDropDb)
 
-                        val bassBaseDb = params.bassBoost * 2.2f
-                        val airBaseDb = (params.hfDampingRatio - 0.7f) * 2.2f
+                        val bassBaseDb = params.bassBoost * (if (isViral) 2.8f else 2.2f)
+                        val frontAirTiltDb = if (isViral) frontBackCos * 2.2f else 0f
+                        val airBaseDb = (params.hfDampingRatio - 0.7f) * 2.2f + frontAirTiltDb
 
                         // Positive panSin -> Vocal swings RIGHT (+dB R, cut L); Bass/Low-Mid swings LEFT (+dB L, cut R)
-                        val bassBoostL = (panSin.coerceAtLeast(0f)) * 2.8f * splitSep
-                        val bassCutL = ((-panSin).coerceAtLeast(0f)) * 16.5f * splitSep
-                        val bassBoostR = ((-panSin).coerceAtLeast(0f)) * 2.8f * splitSep
-                        val bassCutR = (panSin.coerceAtLeast(0f)) * 16.5f * splitSep
+                        val bassBoostL = (panSin.coerceAtLeast(0f)) * (if (isViral) 3.4f else 2.8f) * splitSep
+                        val bassCutL = ((-panSin).coerceAtLeast(0f)) * (if (isViral) 17.5f else 16.5f) * splitSep
+                        val bassBoostR = ((-panSin).coerceAtLeast(0f)) * (if (isViral) 3.4f else 2.8f) * splitSep
+                        val bassCutR = (panSin.coerceAtLeast(0f)) * (if (isViral) 17.5f else 16.5f) * splitSep
 
-                        val vocalBoostL = ((-panSin).coerceAtLeast(0f)) * 3.2f * splitSep
-                        val vocalCutL = (panSin.coerceAtLeast(0f)) * 17.5f * splitSep
-                        val vocalBoostR = (panSin.coerceAtLeast(0f)) * 3.2f * splitSep
-                        val vocalCutR = ((-panSin).coerceAtLeast(0f)) * 17.5f * splitSep
+                        val vocalBoostL = ((-panSin).coerceAtLeast(0f)) * (if (isViral) 3.6f else 3.2f) * splitSep
+                        val vocalCutL = (panSin.coerceAtLeast(0f)) * (if (isViral) 18.0f else 17.5f) * splitSep
+                        val vocalBoostR = (panSin.coerceAtLeast(0f)) * (if (isViral) 3.6f else 3.2f) * splitSep
+                        val vocalCutR = ((-panSin).coerceAtLeast(0f)) * (if (isViral) 18.0f else 17.5f) * splitSep
 
-                        // Band weight curves: strongest contrast in sub/bass (65,150), low-mid (320), & vocal (950,2600,7200)
                         val bassWeights = floatArrayOf(1.0f, 1.0f, 0.85f)
                         for (i in 0..2) {
                             val w = bassWeights[i]
-                            val gL = (bassBaseDb * (if (i == 0) 1f else 0.6f) + bassBoostL * w - bassCutL * w)
-                                .coerceIn(-18f, 6f)
-                            val gR = (bassBaseDb * (if (i == 0) 1f else 0.6f) + bassBoostR * w - bassCutR * w)
-                                .coerceIn(-18f, 6f)
+                            val gL = (bassBaseDb * (if (i == 0) 1f else 0.65f) + bassBoostL * w - bassCutL * w)
+                                .coerceIn(-18.5f, 6.2f)
+                            val gR = (bassBaseDb * (if (i == 0) 1f else 0.65f) + bassBoostR * w - bassCutR * w)
+                                .coerceIn(-18.5f, 6.2f)
                             bL[i].gain = gL
                             bR[i].gain = gR
                             dp.setPreEqBandByChannelIndex(0, i, bL[i])
@@ -363,9 +363,9 @@ private class SessionEffectRack(val sessionId: Int, var packageName: String) {
                         for (j in 0..2) {
                             val idx = 3 + j
                             val w = vocalWeights[j]
-                            val air = if (j == 2) airBaseDb else 0f
-                            val gL = (air + vocalBoostL * w - vocalCutL * w).coerceIn(-19f, 6f)
-                            val gR = (air + vocalBoostR * w - vocalCutR * w).coerceIn(-19f, 6f)
+                            val air = if (j == 2) airBaseDb else if (isViral) frontBackCos * 0.9f else 0f
+                            val gL = (air + vocalBoostL * w - vocalCutL * w).coerceIn(-19.5f, 6.2f)
+                            val gR = (air + vocalBoostR * w - vocalCutR * w).coerceIn(-19.5f, 6.2f)
                             bL[idx].gain = gL
                             bR[idx].gain = gR
                             dp.setPreEqBandByChannelIndex(0, idx, bL[idx])
@@ -665,6 +665,7 @@ object GlobalAudioEngine {
                 if (shouldAnimate) {
                     phase += 0.025 * (2.0 * PI * p.orbitSpeedHz.coerceIn(0.05f, 2.0f))
                     val rawAngle = when (p.orbitMode) {
+                        OrbitMode.VIRAL_16D -> phase + sin(phase * 2.0) * 0.24 // hypnotic ear-linger YouTube 16D wave
                         OrbitMode.CIRCULAR -> phase
                         OrbitMode.FIGURE_EIGHT -> sin(phase) * PI
                         OrbitMode.STADIUM_SWEEP -> sin(phase * 0.85) * (PI * 0.72)

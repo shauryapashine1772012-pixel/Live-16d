@@ -364,7 +364,36 @@ fun Hexa16DApp(viewModel: HexaViewModel) {
                                 onPickWallpaper = pickCustomWallpaper,
                                 onSelectSpace = viewModel::selectAcousticSpace,
                                 onSelectOrbitMode = { mode ->
-                                    viewModel.updateParams { it.copy(orbitMode = mode, orbitEnabled = true) }
+                                    if (mode == com.example.audio.OrbitMode.VIRAL_16D) {
+                                        viewModel.updateParams { cur ->
+                                            cur.copy(
+                                                orbitMode = com.example.audio.OrbitMode.VIRAL_16D,
+                                                orbitEnabled = true,
+                                                orbitSpeedHz = 0.11f,
+                                                orbitDepth = 0.96f,
+                                                splitBandEnabled = true,
+                                                splitBandSeparation = 0.94f,
+                                                spatialWidth = 0.98f,
+                                                bassBoost = 0.64f,
+                                                space = com.example.audio.AcousticSpace.HALL,
+                                                roomLevel = 0.62f,
+                                                roomDensity = 0.88f,
+                                                diffusion = 0.94f,
+                                                earlyReflections = 0.72f,
+                                                stadiumMix = 0.88f,
+                                                preDelayMs = 52f,
+                                                hfDampingRatio = 0.64f,
+                                                decayTimeMs = 6200f,
+                                                echoEnabled = true,
+                                                echoDelayMs = 340f,
+                                                echoFeedback = 0.36f,
+                                                echoMix = 0.32f,
+                                                echoPingPong = 0.88f,
+                                            )
+                                        }
+                                    } else {
+                                        viewModel.updateParams { it.copy(orbitMode = mode, orbitEnabled = true) }
+                                    }
                                 },
                                 onToggleOrbit = { enabled ->
                                     viewModel.updateParams { it.copy(orbitEnabled = enabled) }

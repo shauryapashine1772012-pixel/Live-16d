@@ -3,6 +3,7 @@ package com.example.audio
 import android.media.audiofx.PresetReverb
 
 enum class OrbitMode(val label: String, val shortLabel: String) {
+    VIRAL_16D("Viral 16D Wave", "16D WAVE"),
     CIRCULAR("Circular 360°", "360°"),
     FIGURE_EIGHT("Figure-8 Cross", "FIG-8"),
     STADIUM_SWEEP("Stadium Arc", "SWEEP"),
@@ -183,6 +184,35 @@ data class AudioPreset(
 
 object BuiltInPresets {
     val ALL: List<AudioPreset> = listOf(
+        AudioPreset(
+            id = "preset_viral_16d_deewane",
+            name = "Viral 16D (Deewane Vibe)",
+            subtitle = "Slow 9s hypnotic ear-linger orbit, deep bass, dreamy Hall & Vocal/Bass split",
+            params = AudioDspParams(
+                space = AcousticSpace.HALL,
+                orbitEnabled = true,
+                orbitMode = OrbitMode.VIRAL_16D,
+                orbitSpeedHz = 0.11f,
+                orbitDepth = 0.96f,
+                splitBandEnabled = true,
+                splitBandSeparation = 0.94f,
+                spatialWidth = 0.98f,
+                bassBoost = 0.64f,
+                roomLevel = 0.62f,
+                roomDensity = 0.88f,
+                diffusion = 0.94f,
+                earlyReflections = 0.72f,
+                stadiumMix = 0.88f,
+                preDelayMs = 52f,
+                hfDampingRatio = 0.64f,
+                echoEnabled = true,
+                echoDelayMs = 340f,
+                echoFeedback = 0.36f,
+                echoMix = 0.32f,
+                echoPingPong = 0.88f,
+                decayTimeMs = 6200f,
+            ),
+        ),
         AudioPreset(
             id = "preset_16d_concert",
             name = "16D Vocal/Bass Split",

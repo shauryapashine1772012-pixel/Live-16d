@@ -369,8 +369,18 @@ class StudioReverbProcessor(private val sampleRate: Int = 48000) {
 
                 val mid = (wetL + wetR) * 0.5f
                 val side = (wetL - wetR) * 0.5f * (0.50f + params.spatialWidth * 0.85f)
-                spreadL = mid + side
-                spreadR = mid - side
+                val baseSpreadL = mid + side
+                val baseSpreadR = mid - side
+                if (params.orbitMode == OrbitMode.VIRAL_16D) {
+                    // Dreamy opposite-ear atmospheric shimmer wash (YouTube 16D signature space!)
+                    val crossToL = (smoothPan.coerceAtLeast(0f)) * 0.28f
+                    val crossToR = ((-smoothPan).coerceAtLeast(0f)) * 0.28f
+                    spreadL = baseSpreadL * (1f - crossToR) + baseSpreadR * crossToL
+                    spreadR = baseSpreadR * (1f - crossToL) + baseSpreadL * crossToR
+                } else {
+                    spreadL = baseSpreadL
+                    spreadR = baseSpreadR
+                }
             }
 
             val outL: Float
