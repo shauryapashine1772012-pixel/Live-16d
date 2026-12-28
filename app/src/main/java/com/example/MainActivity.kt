@@ -2,12 +2,11 @@ package com.example
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
-import androidx.core.content.ContextCompat
-import androidx.core.content.getSystemService
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -46,14 +45,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.LibraryMusic
-import androidx.compose.material.icons.outlined.Radar
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.rounded.LibraryMusic
-import androidx.compose.material.icons.rounded.Radar
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.outlined.Headphones
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
@@ -70,6 +65,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -83,20 +79,20 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.HexaViewModel
 import com.example.ui.NavTab
 import com.example.ui.components.LiquidGlassBackdrop
 import com.example.ui.components.LiquidGlassSurface
-import com.example.ui.screens.PresetsScreen
-import com.example.ui.screens.ReverbScreen
+import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.SplashIntroScreen
-import com.example.ui.screens.StageScreen
-import com.example.ui.screens.SystemScreen
+import com.example.ui.screens.ThemeScreen
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.Hexa16DTheme
 import com.example.ui.theme.LocalLiquidGlass
 import com.example.ui.theme.StadiumViolet
+import kotlinx.coroutines.launch
 
 private data class NavDestination(
     val tab: NavTab,
@@ -108,32 +104,18 @@ private data class NavDestination(
 
 private val NAV_DESTINATIONS = listOf(
     NavDestination(
-        tab = NavTab.STAGE,
-        labelRes = R.string.nav_stage,
-        selectedIcon = Icons.Rounded.Radar,
-        unselectedIcon = Icons.Outlined.Radar,
-        testTag = "nav_tab_stage",
+        tab = NavTab.HOME,
+        labelRes = R.string.nav_home,
+        selectedIcon = Icons.Rounded.Headphones,
+        unselectedIcon = Icons.Outlined.Headphones,
+        testTag = "nav_tab_home",
     ),
     NavDestination(
-        tab = NavTab.REVERB,
-        labelRes = R.string.nav_reverb,
-        selectedIcon = Icons.Rounded.Tune,
-        unselectedIcon = Icons.Outlined.Tune,
-        testTag = "nav_tab_reverb",
-    ),
-    NavDestination(
-        tab = NavTab.PRESETS,
-        labelRes = R.string.nav_presets,
-        selectedIcon = Icons.Rounded.LibraryMusic,
-        unselectedIcon = Icons.Outlined.LibraryMusic,
-        testTag = "nav_tab_presets",
-    ),
-    NavDestination(
-        tab = NavTab.SYSTEM,
-        labelRes = R.string.nav_system,
-        selectedIcon = Icons.Rounded.Settings,
-        unselectedIcon = Icons.Outlined.Settings,
-        testTag = "nav_tab_system",
+        tab = NavTab.THEME,
+        labelRes = R.string.nav_appearance,
+        selectedIcon = Icons.Rounded.Palette,
+        unselectedIcon = Icons.Outlined.Palette,
+        testTag = "nav_tab_theme",
     ),
 )
 
@@ -143,84 +125,25 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        com.example.audio.GlobalAudioEngine.configureNativeSampleRate(applicationContext)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         setContent {
             Hexa16DTheme {
-                Hexa16DApp(viewModel = viewModel)
+                CleanLiquidApp(viewModel = viewModel)
             }
         }
-    }
-
-    override fun onResume() {
-        super.onResume()
-        viewModel.refreshDiagnostics()
     }
 }
 
 @Composable
-fun Hexa16DApp(viewModel: HexaViewModel) {
+fun CleanLiquidApp(viewModel: HexaViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     var showSplash by rememberSaveable { mutableStateOf(true) }
-
-    val context = LocalContext.current
-
-    var pendingStartIrsAfterNotif by rememberSaveable { mutableStateOf(false) }
-
-    val mediaProjectionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult(),
-    ) { result ->
-        val data = result.data
-        if (result.resultCode == Activity.RESULT_OK && data != null) {
-            viewModel.startLiveCapture(result.resultCode, data)
-        }
-    }
-
-    val recordAudioPermLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        if (granted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val mpm = context.getSystemService<MediaProjectionManager>()
-            if (mpm != null) {
-                runCatching {
-                    mediaProjectionLauncher.launch(mpm.createScreenCaptureIntent())
-                }
-            }
-        }
-    }
-
-    val launchLiveReverbFlow: () -> Unit = {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val hasRecordAudio = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.RECORD_AUDIO,
-            ) == PackageManager.PERMISSION_GRANTED
-            if (hasRecordAudio) {
-                val mpm = context.getSystemService<MediaProjectionManager>()
-                if (mpm != null) {
-                    runCatching {
-                        mediaProjectionLauncher.launch(mpm.createScreenCaptureIntent())
-                    }
-                }
-            } else {
-                recordAudioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-            }
-        }
-    }
-
-    val notificationPermLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { _ ->
-        viewModel.refreshDiagnostics()
-        if (pendingStartIrsAfterNotif) {
-            pendingStartIrsAfterNotif = false
-            launchLiveReverbFlow()
-        }
-    }
 
     val wallpaperPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
@@ -230,53 +153,83 @@ fun Hexa16DApp(viewModel: HexaViewModel) {
         }
     }
 
+    val songPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }
+            viewModel.onSongPicked(uri)
+        }
+    }
+
+    val mediaProjectionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
+            viewModel.startLiveCapture(result.resultCode, data)
+        } else {
+            scope.launch {
+                snackbarHostState.showSnackbar("Capture permission canceled.")
+            }
+        }
+    }
+
+    val launchProjectionConsent: () -> Unit = {
+        val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        mediaProjectionLauncher.launch(mpm.createScreenCaptureIntent())
+    }
+
+    val capturePermissionsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+    ) { results ->
+        val micGranted = results[Manifest.permission.RECORD_AUDIO] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (micGranted) {
+            launchProjectionConsent()
+        } else {
+            scope.launch {
+                snackbarHostState.showSnackbar("Audio permission needed for Live App Capture. Try My Song for zero-permission 16D.")
+            }
+        }
+    }
+
+    val requestStartLiveCapture: () -> Unit = {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            scope.launch {
+                snackbarHostState.showSnackbar("Live App Capture needs Android 10+. Use My Song for pure 16D.")
+            }
+        } else {
+            val needed = mutableListOf<String>()
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                needed.add(Manifest.permission.RECORD_AUDIO)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                needed.add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            if (needed.isEmpty()) {
+                launchProjectionConsent()
+            } else {
+                capturePermissionsLauncher.launch(needed.toTypedArray())
+            }
+        }
+    }
+
     LaunchedEffect(state.toastMessage) {
         val msg = state.toastMessage ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(msg)
         viewModel.clearToast()
     }
 
-    // Back gesture from secondary tabs returns to Stage
-    BackHandler(enabled = !showSplash && state.selectedTab != NavTab.STAGE) {
-        viewModel.selectTab(NavTab.STAGE)
-    }
-
-    val toggleEngineAndReverb: () -> Unit = {
-        if (state.params.engineEnabled) {
-            pendingStartIrsAfterNotif = false
-            viewModel.setEngineEnabled(false)
-        } else {
-            val needNotif = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                !state.diagnostics.postNotificationsGranted
-            val canCapture = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !state.isCaptureActive
-
-            viewModel.setEngineEnabled(
-                enabled = true,
-                toastText = if (canCapture) {
-                    "Live 16D ON — allow audio prompt for Built-in Reverb"
-                } else {
-                    "Live 16D Engine activated for all apps"
-                },
-            )
-
-            if (needNotif) {
-                pendingStartIrsAfterNotif = canCapture
-                notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            } else if (canCapture) {
-                launchLiveReverbFlow()
-            }
-        }
-    }
-
-    val toggleLiveCapture: () -> Unit = {
-        if (state.isCaptureActive) {
-            viewModel.stopLiveCapture()
-        } else {
-            if (!state.params.engineEnabled) {
-                viewModel.setEngineEnabled(true, toastText = "Live 16D + Reverb starting...")
-            }
-            launchLiveReverbFlow()
-        }
+    BackHandler(enabled = !showSplash && state.selectedTab != NavTab.HOME) {
+        viewModel.selectTab(NavTab.HOME)
     }
 
     val pickCustomWallpaper: () -> Unit = {
@@ -350,137 +303,71 @@ fun Hexa16DApp(viewModel: HexaViewModel) {
                             }
 
                             Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    Crossfade(
-                        targetState = state.selectedTab,
-                        animationSpec = tween(durationMillis = 180),
-                        label = "tab_crossfade",
-                    ) { tab ->
-                        when (tab) {
-                            NavTab.STAGE -> StageScreen(
-                                state = state,
-                                onToggleEngine = toggleEngineAndReverb,
-                                onToggleLiveCapture = toggleLiveCapture,
-                                onToggleAudition = viewModel::toggleAuditionSynth,
-                                onPickWallpaper = pickCustomWallpaper,
-                                onSelectSpace = viewModel::selectAcousticSpace,
-                                onSelectOrbitMode = { mode ->
-                                    if (mode == com.example.audio.OrbitMode.VIRAL_16D) {
-                                        viewModel.updateParams { cur ->
-                                            cur.copy(
-                                                orbitMode = com.example.audio.OrbitMode.VIRAL_16D,
-                                                orbitEnabled = true,
-                                                orbitSpeedHz = 0.11f,
-                                                orbitDepth = 0.96f,
-                                                splitBandEnabled = true,
-                                                splitBandSeparation = 0.94f,
-                                                spatialWidth = 0.98f,
-                                                bassBoost = 0.64f,
-                                                space = com.example.audio.AcousticSpace.HALL,
-                                                roomLevel = 0.62f,
-                                                roomDensity = 0.88f,
-                                                diffusion = 0.94f,
-                                                earlyReflections = 0.72f,
-                                                stadiumMix = 0.88f,
-                                                preDelayMs = 52f,
-                                                hfDampingRatio = 0.64f,
-                                                decayTimeMs = 6200f,
-                                                echoEnabled = true,
-                                                echoDelayMs = 340f,
-                                                echoFeedback = 0.36f,
-                                                echoMix = 0.32f,
-                                                echoPingPong = 0.88f,
-                                            )
-                                        }
-                                    } else {
-                                        viewModel.updateParams { it.copy(orbitMode = mode, orbitEnabled = true) }
+                                Crossfade(
+                                    targetState = state.selectedTab,
+                                    animationSpec = tween(durationMillis = 180),
+                                    label = "tab_crossfade",
+                                ) { tab ->
+                                    when (tab) {
+                                        NavTab.HOME -> HomeScreen(
+                                            state = state,
+                                            onSelectSource = viewModel::selectSourceMode,
+                                            onToggleMaster16D = viewModel::toggleMaster16D,
+                                            onSelectPattern = viewModel::selectPattern,
+                                            onManualDrag = viewModel::updateManualPosition,
+                                            onPickSong = { songPickerLauncher.launch(arrayOf("audio/*")) },
+                                            onToggleSongPlay = viewModel::toggleSongPlayPause,
+                                            onSeekSong = viewModel::seekSongTo,
+                                            onToggleSongLoop = viewModel::toggleSongLoop,
+                                            onToggleTestAudio = viewModel::toggleTestAudio,
+                                            onStartLiveCapture = requestStartLiveCapture,
+                                            onToggleCapturePause = viewModel::toggleCapturePause,
+                                            onStopLiveCapture = viewModel::stopLiveCapture,
+                                            onSpeedChange = viewModel::updateSpeedHz,
+                                            onDepthChange = viewModel::updateDepth,
+                                            onHeadShadowChange = viewModel::updateHeadShadow,
+                                            onExternalizationChange = viewModel::updateExternalization,
+                                            onElevationChange = viewModel::updateElevationRange,
+                                            onBassWarmthChange = viewModel::updateBassWarmth,
+                                            onStereoWidthChange = viewModel::updateStereoWidth,
+                                            onToggleReverb = viewModel::toggleReverb,
+                                            onSelectReverbPreset = viewModel::selectReverbPreset,
+                                            onReverbMixChange = viewModel::updateReverbMix,
+                                            onReverbSizeChange = viewModel::updateReverbSize,
+                                            onReverbToneChange = viewModel::updateReverbTone,
+                                            onReverbPreDelayChange = viewModel::updateReverbPreDelay,
+                                            onResetDefaults = viewModel::resetAudioDefaults,
+                                        )
+                                        NavTab.THEME -> ThemeScreen(
+                                            state = state,
+                                            onPickWallpaper = pickCustomWallpaper,
+                                            onResetWallpaper = viewModel::resetCustomWallpaper,
+                                            onWallpaperDimChange = viewModel::setWallpaperDim,
+                                        )
                                     }
-                                },
-                                onToggleOrbit = { enabled ->
-                                    viewModel.updateParams { it.copy(orbitEnabled = enabled) }
-                                },
-                                onToggleSplitBand = { enabled ->
-                                    viewModel.updateParams { it.copy(splitBandEnabled = enabled) }
-                                },
-                                onSplitSeparationChange = { v ->
-                                    viewModel.updateParams { it.copy(splitBandSeparation = v) }
-                                },
-                                onOrbitSpeedChange = { v ->
-                                    viewModel.updateParams { it.copy(orbitSpeedHz = v) }
-                                },
-                                onOrbitDepthChange = { v ->
-                                    viewModel.updateParams { it.copy(orbitDepth = v) }
-                                },
-                                onSpatialWidthChange = { v ->
-                                    viewModel.updateParams { it.copy(spatialWidth = v) }
-                                },
-                                onBassBoostChange = { v ->
-                                    viewModel.updateParams { it.copy(bassBoost = v) }
-                                },
-                                onOpenReverb = { viewModel.selectTab(NavTab.REVERB) },
-                            )
+                                }
+                            }
+                        }
 
-                            NavTab.REVERB -> ReverbScreen(
-                                state = state,
-                                onSelectFocus = viewModel::selectReverbFocus,
-                                onSelectSpace = viewModel::selectAcousticSpace,
-                                onSelectReverbBackend = viewModel::selectReverbBackend,
-                                onToggleLiveCapture = toggleLiveCapture,
-                                onToggleAudition = viewModel::toggleAuditionSynth,
-                                onUpdateParams = viewModel::updateParams,
-                                onResetRoom = viewModel::resetRoomDefaults,
-                                onResetStadium = viewModel::resetStadiumDefaults,
-                                onResetEcho = viewModel::resetEchoDefaults,
-                            )
-
-                            NavTab.PRESETS -> PresetsScreen(
-                                state = state,
-                                onApplyPreset = viewModel::applyPreset,
-                                onSaveCustomPreset = viewModel::saveCustomPreset,
-                                onDeleteCustomPreset = viewModel::deleteCustomPreset,
-                            )
-
-                            NavTab.SYSTEM -> SystemScreen(
-                                state = state,
-                                onRefreshDiagnostics = viewModel::refreshDiagnostics,
-                                onCopyAdbCommand = viewModel::copyAdbCommand,
-                                onRequestNotificationPermission = {
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                        notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                    }
-                                },
-                                onOpenBatterySettings = viewModel::openBatteryOptimizationSettings,
-                                onOpenAppSettings = viewModel::openAppDetailsSettings,
-                                onToggleAutoStartBoot = viewModel::setAutoStartOnBoot,
-                                onToggleKeepAlive = viewModel::setKeepAliveEnabled,
-                                onStopService = viewModel::stopForegroundService,
-                                onPickWallpaper = pickCustomWallpaper,
-                                onResetWallpaper = viewModel::resetCustomWallpaper,
-                                onWallpaperDimChange = viewModel::setWallpaperDim,
+                        if (!useNavRail) {
+                            LiquidGlassBottomDock(
+                                selectedTab = state.selectedTab,
+                                onSelectTab = viewModel::selectTab,
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .navigationBarsPadding()
+                                    .padding(horizontal = 24.dp, vertical = 10.dp),
                             )
                         }
                     }
                 }
             }
-
-            if (!useNavRail) {
-                LiquidGlassBottomDock(
-                    selectedTab = state.selectedTab,
-                    onSelectTab = viewModel::selectTab,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                )
-            }
         }
-    }
-    }
-    }
 
         AnimatedVisibility(
             visible = showSplash,
             enter = fadeIn(tween(150)),
-            exit = fadeOut(tween(520)),
+            exit = fadeOut(tween(420)),
         ) {
             SplashIntroScreen(
                 onFinished = { showSplash = false },
@@ -500,7 +387,7 @@ private fun LiquidGlassBottomDock(
     LiquidGlassSurface(
         modifier = modifier
             .fillMaxWidth()
-            .widthIn(max = 520.dp),
+            .widthIn(max = 360.dp),
         cornerRadius = 32.dp,
         accentBorder = null,
     ) {
