@@ -211,7 +211,8 @@ private fun PresetCard(
     val accent = when (p.space) {
         AcousticSpace.STADIUM, AcousticSpace.CATHEDRAL -> StadiumViolet
         AcousticSpace.SMALL, AcousticSpace.MEDIUM, AcousticSpace.LARGE -> WarmAmber
-        AcousticSpace.HALL, AcousticSpace.CUSTOM_IRS -> ElectricCyan
+        AcousticSpace.HALL -> ElectricCyan
+        AcousticSpace.OFF -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
     com.example.ui.components.LiquidGlassSurface(

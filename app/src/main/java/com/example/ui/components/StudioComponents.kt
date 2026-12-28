@@ -836,7 +836,7 @@ fun OrbitalSoundstageCanvas(
                     )
                 }
 
-                // Active luminous 16D orbiting acoustic pearl orb
+                // Active luminous Vocal orbiting acoustic pearl orb (primary side)
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
@@ -865,9 +865,65 @@ fun OrbitalSoundstageCanvas(
                     radius = 3.5.dp.toPx(),
                     center = Offset(nodePos.x - 3.dp.toPx(), nodePos.y - 3.dp.toPx()),
                 )
+
+                // Opposite-side Bass & Low-Mid orb (180° opposite when Split-Band 16D is enabled!)
+                if (params.splitBandEnabled && params.splitBandSeparation > 0.02f) {
+                    val bassAngle = orbitAngleRad + PI.toFloat()
+                    val bassX = center.x + sin(bassAngle.toDouble()).toFloat() * orbitR
+                    val bassY = center.y - cos(bassAngle.toDouble()).toFloat() * orbitR
+                    val bassPos = Offset(bassX, bassY)
+
+                    drawLine(
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                champagne.copy(alpha = 0.16f),
+                                champagne.copy(alpha = if (isLive) 0.72f else 0.35f),
+                            ),
+                            start = center,
+                            end = bassPos,
+                        ),
+                        start = center,
+                        end = bassPos,
+                        strokeWidth = 2.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                    if (isLive) {
+                        val bassRippleR = (11f + ((wavePulse + 0.5f) % 1f) * 26f).dp.toPx()
+                        drawCircle(
+                            color = champagne.copy(alpha = (1f - ((wavePulse + 0.5f) % 1f)) * 0.55f),
+                            radius = bassRippleR,
+                            center = bassPos,
+                            style = Stroke(width = 1.4.dp.toPx()),
+                        )
+                    }
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                champagne.copy(alpha = 0.85f),
+                                champagne.copy(alpha = 0.30f),
+                                Color.Transparent,
+                            ),
+                            center = bassPos,
+                            radius = (22f + audioLevel * 10f).dp.toPx(),
+                        ),
+                        radius = (22f + audioLevel * 10f).dp.toPx(),
+                        center = bassPos,
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color.White, champagne, Color(0xFFB36B1E)),
+                            center = Offset(bassPos.x - 2.5.dp.toPx(), bassPos.y - 2.5.dp.toPx()),
+                            radius = 11.dp.toPx(),
+                        ),
+                        radius = 9.5.dp.toPx(),
+                        center = bassPos,
+                    )
+                }
             }
 
-            // Glass compass labels with live intensity
+            // Glass compass labels with live Vocal vs Bass/Low-Mid dominance
+            val showSplit = params.splitBandEnabled && params.splitBandSeparation > 0.02f
+            val vocalOnRight = panRaw >= 0f
             Surface(
                 shape = RoundedCornerShape(50),
                 color = Color(0x6616071C),
@@ -877,9 +933,9 @@ fun OrbitalSoundstageCanvas(
                     .padding(top = 10.dp),
             ) {
                 Text(
-                    text = "FRONT • 0°",
+                    text = if (showSplit) "VOCAL ↔ BASS 16D" else "FRONT • 0°",
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.85f),
+                    color = Color.White.copy(alpha = 0.88f),
                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
                 )
             }
@@ -898,17 +954,23 @@ fun OrbitalSoundstageCanvas(
                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
                 )
             }
+            val leftTint = if (showSplit) (if (vocalOnRight) champagne else roseGold) else roseGold
+            val rightTint = if (showSplit) (if (vocalOnRight) roseGold else champagne) else roseGold
             Surface(
                 shape = RoundedCornerShape(50),
-                color = roseGold.copy(alpha = 0.14f + leftActive * 0.26f),
-                border = BorderStroke(0.8.dp, roseGold.copy(alpha = 0.30f + leftActive * 0.55f)),
+                color = leftTint.copy(alpha = 0.16f + (if (showSplit) 0.24f else leftActive * 0.26f)),
+                border = BorderStroke(0.9.dp, leftTint.copy(alpha = 0.45f + abs(panRaw) * 0.45f)),
                 modifier = Modifier
                     .align(Alignment.CenterStart)
                     .padding(start = 10.dp),
             ) {
                 Text(
-                    text = "L",
-                    style = MaterialTheme.typography.labelMedium,
+                    text = if (showSplit && abs(panRaw) > 0.18f) {
+                        if (vocalOnRight) "L • LOW" else "L • VOC"
+                    } else {
+                        "L"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -916,15 +978,19 @@ fun OrbitalSoundstageCanvas(
             }
             Surface(
                 shape = RoundedCornerShape(50),
-                color = roseGold.copy(alpha = 0.14f + rightActive * 0.26f),
-                border = BorderStroke(0.8.dp, roseGold.copy(alpha = 0.30f + rightActive * 0.55f)),
+                color = rightTint.copy(alpha = 0.16f + (if (showSplit) 0.24f else rightActive * 0.26f)),
+                border = BorderStroke(0.9.dp, rightTint.copy(alpha = 0.45f + abs(panRaw) * 0.45f)),
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .padding(end = 10.dp),
             ) {
                 Text(
-                    text = "R",
-                    style = MaterialTheme.typography.labelMedium,
+                    text = if (showSplit && abs(panRaw) > 0.18f) {
+                        if (vocalOnRight) "R • VOC" else "R • LOW"
+                    } else {
+                        "R"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),

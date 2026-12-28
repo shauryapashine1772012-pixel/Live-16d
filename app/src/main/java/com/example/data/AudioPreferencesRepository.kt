@@ -12,6 +12,7 @@ import com.example.audio.AcousticSpace
 import com.example.audio.AudioDspParams
 import com.example.audio.AudioPreset
 import com.example.audio.OrbitMode
+import com.example.audio.ReverbBackend
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -35,11 +36,13 @@ class AudioPreferencesRepository(private val context: Context) {
     private object Keys {
         val ENGINE_ENABLED = booleanPreferencesKey("engine_enabled")
         val SPACE = stringPreferencesKey("space")
-        val CUSTOM_IRS_NAME = stringPreferencesKey("custom_irs_name")
+        val REVERB_BACKEND = stringPreferencesKey("reverb_backend")
         val ORBIT_ENABLED = booleanPreferencesKey("orbit_enabled")
         val ORBIT_MODE = stringPreferencesKey("orbit_mode")
         val ORBIT_SPEED = floatPreferencesKey("orbit_speed")
         val ORBIT_DEPTH = floatPreferencesKey("orbit_depth")
+        val SPLIT_BAND_ENABLED = booleanPreferencesKey("split_band_enabled")
+        val SPLIT_BAND_SEPARATION = floatPreferencesKey("split_band_separation")
         val SPATIAL_WIDTH = floatPreferencesKey("spatial_width")
         val BASS_BOOST = floatPreferencesKey("bass_boost")
         val ROOM_LEVEL = floatPreferencesKey("room_level")
@@ -67,35 +70,40 @@ class AudioPreferencesRepository(private val context: Context) {
     private fun parseAcousticSpace(raw: String?): AcousticSpace = when (raw) {
         "ROOM" -> AcousticSpace.MEDIUM
         "STUDIO" -> AcousticSpace.SMALL
-        null, "" -> AcousticSpace.HALL
+        "CUSTOM_IRS", null, "" -> AcousticSpace.HALL
         else -> runCatching { AcousticSpace.valueOf(raw) }.getOrDefault(AcousticSpace.HALL)
     }
+
+    private fun parseReverbBackend(raw: String?): ReverbBackend =
+        raw?.let { runCatching { ReverbBackend.valueOf(it) }.getOrNull() } ?: ReverbBackend.AUTO
 
     val stateFlow: Flow<StoredAppState> = context.hexaDataStore.data.map { prefs ->
         val params = AudioDspParams(
             engineEnabled = prefs[Keys.ENGINE_ENABLED] ?: false,
             space = parseAcousticSpace(prefs[Keys.SPACE]),
-            customIrsName = prefs[Keys.CUSTOM_IRS_NAME] ?: "",
+            reverbBackend = parseReverbBackend(prefs[Keys.REVERB_BACKEND]),
             orbitEnabled = prefs[Keys.ORBIT_ENABLED] ?: true,
             orbitMode = prefs[Keys.ORBIT_MODE]?.let { runCatching { OrbitMode.valueOf(it) }.getOrNull() }
                 ?: OrbitMode.CIRCULAR,
             orbitSpeedHz = prefs[Keys.ORBIT_SPEED] ?: 0.28f,
-            orbitDepth = prefs[Keys.ORBIT_DEPTH] ?: 0.92f,
+            orbitDepth = prefs[Keys.ORBIT_DEPTH] ?: 0.94f,
+            splitBandEnabled = prefs[Keys.SPLIT_BAND_ENABLED] ?: true,
+            splitBandSeparation = prefs[Keys.SPLIT_BAND_SEPARATION] ?: 0.90f,
             spatialWidth = prefs[Keys.SPATIAL_WIDTH] ?: 0.90f,
-            bassBoost = prefs[Keys.BASS_BOOST] ?: 0.45f,
-            roomLevel = prefs[Keys.ROOM_LEVEL] ?: 0.52f,
-            roomDensity = prefs[Keys.ROOM_DENSITY] ?: 0.80f,
-            diffusion = prefs[Keys.DIFFUSION] ?: 0.88f,
-            earlyReflections = prefs[Keys.EARLY_REFLECTIONS] ?: 0.64f,
+            bassBoost = prefs[Keys.BASS_BOOST] ?: 0.48f,
+            roomLevel = prefs[Keys.ROOM_LEVEL] ?: 0.66f,
+            roomDensity = prefs[Keys.ROOM_DENSITY] ?: 0.84f,
+            diffusion = prefs[Keys.DIFFUSION] ?: 0.90f,
+            earlyReflections = prefs[Keys.EARLY_REFLECTIONS] ?: 0.68f,
             stadiumMix = prefs[Keys.STADIUM_MIX] ?: 0.84f,
-            preDelayMs = prefs[Keys.PRE_DELAY_MS] ?: 62f,
-            hfDampingRatio = prefs[Keys.HF_DAMPING] ?: 0.72f,
+            preDelayMs = prefs[Keys.PRE_DELAY_MS] ?: 44f,
+            hfDampingRatio = prefs[Keys.HF_DAMPING] ?: 0.82f,
             echoEnabled = prefs[Keys.ECHO_ENABLED] ?: true,
-            echoDelayMs = prefs[Keys.ECHO_DELAY_MS] ?: 420f,
-            echoFeedback = prefs[Keys.ECHO_FEEDBACK] ?: 0.50f,
-            echoMix = prefs[Keys.ECHO_MIX] ?: 0.42f,
-            echoPingPong = prefs[Keys.ECHO_PING_PONG] ?: 0.78f,
-            decayTimeMs = prefs[Keys.DECAY_TIME_MS] ?: 7200f,
+            echoDelayMs = prefs[Keys.ECHO_DELAY_MS] ?: 390f,
+            echoFeedback = prefs[Keys.ECHO_FEEDBACK] ?: 0.42f,
+            echoMix = prefs[Keys.ECHO_MIX] ?: 0.36f,
+            echoPingPong = prefs[Keys.ECHO_PING_PONG] ?: 0.80f,
+            decayTimeMs = prefs[Keys.DECAY_TIME_MS] ?: 4200f,
         )
         StoredAppState(
             params = params,
@@ -114,11 +122,13 @@ class AudioPreferencesRepository(private val context: Context) {
         context.hexaDataStore.edit { prefs ->
             prefs[Keys.ENGINE_ENABLED] = params.engineEnabled
             prefs[Keys.SPACE] = params.space.name
-            prefs[Keys.CUSTOM_IRS_NAME] = params.customIrsName
+            prefs[Keys.REVERB_BACKEND] = params.reverbBackend.name
             prefs[Keys.ORBIT_ENABLED] = params.orbitEnabled
             prefs[Keys.ORBIT_MODE] = params.orbitMode.name
             prefs[Keys.ORBIT_SPEED] = params.orbitSpeedHz
             prefs[Keys.ORBIT_DEPTH] = params.orbitDepth
+            prefs[Keys.SPLIT_BAND_ENABLED] = params.splitBandEnabled
+            prefs[Keys.SPLIT_BAND_SEPARATION] = params.splitBandSeparation
             prefs[Keys.SPATIAL_WIDTH] = params.spatialWidth
             prefs[Keys.BASS_BOOST] = params.bassBoost
             prefs[Keys.ROOM_LEVEL] = params.roomLevel
@@ -166,11 +176,13 @@ class AudioPreferencesRepository(private val context: Context) {
             val p = preset.params
             val paramsObj = JSONObject().apply {
                 put("space", p.space.name)
-                put("customIrsName", p.customIrsName)
+                put("reverbBackend", p.reverbBackend.name)
                 put("orbitEnabled", p.orbitEnabled)
                 put("orbitMode", p.orbitMode.name)
                 put("orbitSpeedHz", p.orbitSpeedHz.toDouble())
                 put("orbitDepth", p.orbitDepth.toDouble())
+                put("splitBandEnabled", p.splitBandEnabled)
+                put("splitBandSeparation", p.splitBandSeparation.toDouble())
                 put("spatialWidth", p.spatialWidth.toDouble())
                 put("bassBoost", p.bassBoost.toDouble())
                 put("roomLevel", p.roomLevel.toDouble())
@@ -209,27 +221,29 @@ class AudioPreferencesRepository(private val context: Context) {
                     val pObj = obj.getJSONObject("params")
                     val params = AudioDspParams(
                         space = parseAcousticSpace(pObj.optString("space", "HALL")),
-                        customIrsName = pObj.optString("customIrsName", ""),
+                        reverbBackend = parseReverbBackend(pObj.optString("reverbBackend", "AUTO")),
                         orbitEnabled = pObj.optBoolean("orbitEnabled", true),
                         orbitMode = runCatching { OrbitMode.valueOf(pObj.optString("orbitMode", "CIRCULAR")) }
                             .getOrDefault(OrbitMode.CIRCULAR),
                         orbitSpeedHz = pObj.optDouble("orbitSpeedHz", 0.28).toFloat(),
-                        orbitDepth = pObj.optDouble("orbitDepth", 0.92).toFloat(),
+                        orbitDepth = pObj.optDouble("orbitDepth", 0.94).toFloat(),
+                        splitBandEnabled = pObj.optBoolean("splitBandEnabled", true),
+                        splitBandSeparation = pObj.optDouble("splitBandSeparation", 0.90).toFloat(),
                         spatialWidth = pObj.optDouble("spatialWidth", 0.90).toFloat(),
-                        bassBoost = pObj.optDouble("bassBoost", 0.45).toFloat(),
-                        roomLevel = pObj.optDouble("roomLevel", 0.52).toFloat(),
-                        roomDensity = pObj.optDouble("roomDensity", 0.80).toFloat(),
-                        diffusion = pObj.optDouble("diffusion", 0.88).toFloat(),
-                        earlyReflections = pObj.optDouble("earlyReflections", 0.64).toFloat(),
+                        bassBoost = pObj.optDouble("bassBoost", 0.48).toFloat(),
+                        roomLevel = pObj.optDouble("roomLevel", 0.66).toFloat(),
+                        roomDensity = pObj.optDouble("roomDensity", 0.84).toFloat(),
+                        diffusion = pObj.optDouble("diffusion", 0.90).toFloat(),
+                        earlyReflections = pObj.optDouble("earlyReflections", 0.68).toFloat(),
                         stadiumMix = pObj.optDouble("stadiumMix", 0.84).toFloat(),
-                        preDelayMs = pObj.optDouble("preDelayMs", 62.0).toFloat(),
-                        hfDampingRatio = pObj.optDouble("hfDampingRatio", 0.72).toFloat(),
+                        preDelayMs = pObj.optDouble("preDelayMs", 44.0).toFloat(),
+                        hfDampingRatio = pObj.optDouble("hfDampingRatio", 0.82).toFloat(),
                         echoEnabled = pObj.optBoolean("echoEnabled", true),
-                        echoDelayMs = pObj.optDouble("echoDelayMs", 420.0).toFloat(),
-                        echoFeedback = pObj.optDouble("echoFeedback", 0.50).toFloat(),
-                        echoMix = pObj.optDouble("echoMix", 0.42).toFloat(),
-                        echoPingPong = pObj.optDouble("echoPingPong", 0.78).toFloat(),
-                        decayTimeMs = pObj.optDouble("decayTimeMs", 7200.0).toFloat(),
+                        echoDelayMs = pObj.optDouble("echoDelayMs", 390.0).toFloat(),
+                        echoFeedback = pObj.optDouble("echoFeedback", 0.42).toFloat(),
+                        echoMix = pObj.optDouble("echoMix", 0.36).toFloat(),
+                        echoPingPong = pObj.optDouble("echoPingPong", 0.80).toFloat(),
+                        decayTimeMs = pObj.optDouble("decayTimeMs", 4200.0).toFloat(),
                     )
                     add(
                         AudioPreset(

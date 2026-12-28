@@ -21,7 +21,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MeetingRoom
 import androidx.compose.material.icons.rounded.Pause
@@ -29,6 +28,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Stadium
+import androidx.compose.material.icons.rounded.SurroundSound
 import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -59,6 +59,7 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.audio.AcousticSpace
 import com.example.audio.AudioDspParams
+import com.example.audio.ReverbBackend
 import com.example.audio.ReverbFocusTab
 import com.example.ui.HexaUiState
 import com.example.ui.components.DecayImpulseCanvas
@@ -66,6 +67,7 @@ import com.example.ui.components.StudioSectionCard
 import com.example.ui.components.StudioSectionHeader
 import com.example.ui.components.StudioSliderRow
 import com.example.ui.theme.ElectricCyan
+import com.example.ui.theme.EmeraldActive
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.StadiumViolet
 import com.example.ui.theme.WarmAmber
@@ -76,7 +78,8 @@ fun ReverbScreen(
     state: HexaUiState,
     onSelectFocus: (ReverbFocusTab) -> Unit,
     onSelectSpace: (AcousticSpace) -> Unit,
-    onImportCustomIrs: () -> Unit,
+    onSelectReverbBackend: (ReverbBackend) -> Unit,
+    onToggleLiveCapture: () -> Unit,
     onToggleAudition: () -> Unit,
     onUpdateParams: ((AudioDspParams) -> AudioDspParams) -> Unit,
     onResetRoom: () -> Unit,
@@ -201,7 +204,7 @@ fun ReverbScreen(
                         border = BorderStroke(1.dp, heroAccent.copy(alpha = 0.55f)),
                     ) {
                         Text(
-                            text = if (p.space == AcousticSpace.CUSTOM_IRS) "CUSTOM .WAV IRS" else "IRS ACOUSTICS",
+                            text = if (state.isCaptureActive) "LIVE BUILT-IN REVERB" else "STUDIO REVERB",
                             style = MaterialTheme.typography.labelSmall,
                             color = heroAccent,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
@@ -209,12 +212,12 @@ fun ReverbScreen(
                     }
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = if (p.space == AcousticSpace.CUSTOM_IRS && p.customIrsName.isNotBlank()) {
-                            "Custom IRS • ${p.customIrsName}"
+                        text = if (p.space == AcousticSpace.OFF) {
+                            "Reverb Bypassed • Dry 16D Only"
                         } else if (isStadiumFocus) {
-                            "${p.space.label} IRS • ${String.format(Locale.US, "%.1fs", p.decayTimeMs / 1000f)} Tail"
+                            "${p.space.label} • ${String.format(Locale.US, "%.1fs", p.decayTimeMs / 1000f)} Tail"
                         } else {
-                            "${p.space.label} Room IRS • ${(p.roomLevel * 100).toInt()}% Wet"
+                            "${p.space.label} Room • ${(p.roomLevel * 100).toInt()}% Wet"
                         },
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
@@ -267,16 +270,16 @@ fun ReverbScreen(
             }
         }
 
-        // IRS Space & Custom .wav Loader Card
+        // Clean Built-in Studio Reverb Spaces + Engine Backend Card (Zero IRS!)
         item {
             StudioSectionCard(
                 modifier = Modifier.widthIn(max = 640.dp),
-                accentBorder = if (p.space == AcousticSpace.CUSTOM_IRS) ElectricCyan else StadiumViolet,
+                accentBorder = if (state.isCaptureActive) EmeraldActive else StadiumViolet,
             ) {
                 StudioSectionHeader(
                     icon = Icons.Rounded.GraphicEq,
-                    title = "IRS Reverb Spaces",
-                    subtitle = "Small, Medium, Large, Hall, Stadium, Cathedral or .wav",
+                    title = "Studio Reverb Spaces",
+                    subtitle = "Built-in Dry, Small, Medium, Large, Hall, Stadium & Cathedral",
                     accentColor = StadiumViolet,
                 )
                 Spacer(modifier = Modifier.height(10.dp))
@@ -313,35 +316,77 @@ fun ReverbScreen(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(10.dp))
-                OutlinedButton(
-                    onClick = onImportCustomIrs,
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "System Reverb Mode (switch if one feels quiet on your phone)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("import_custom_irs_button"),
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(
-                        1.dp,
-                        if (p.space == AcousticSpace.CUSTOM_IRS) ElectricCyan else MaterialTheme.colorScheme.outline,
-                    ),
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.FileOpen,
-                        contentDescription = null,
-                        tint = ElectricCyan,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = if (p.customIrsName.isNotBlank()) {
-                            "IRS: ${p.customIrsName} (Change .wav)"
-                        } else {
-                            "Import Custom .wav IRS"
-                        },
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
+                    ReverbBackend.entries.forEach { backend ->
+                        val selected = p.reverbBackend == backend
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onSelectReverbBackend(backend) },
+                            label = {
+                                Text(
+                                    text = backend.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = ElectricCyan.copy(alpha = 0.20f),
+                                selectedLabelColor = ElectricCyan,
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = selected,
+                                selectedBorderColor = ElectricCyan.copy(alpha = 0.65f),
+                                borderColor = MaterialTheme.colorScheme.outlineVariant,
+                            ),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("reverb_backend_chip_${backend.name.lowercase()}"),
+                        )
+                    }
+                }
+                if (state.captureSupported) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = onToggleLiveCapture,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("toggle_live_reverb_overlay_button"),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (state.isCaptureActive) EmeraldActive else ElectricCyan.copy(alpha = 0.7f),
+                        ),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SurroundSound,
+                            contentDescription = null,
+                            tint = if (state.isCaptureActive) EmeraldActive else ElectricCyan,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (state.isCaptureActive) {
+                                "Stop Built-in Live Reverb (${state.captureStatus})"
+                            } else {
+                                "Start Built-in Live Reverb Overlay"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            color = if (state.isCaptureActive) EmeraldActive else MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
                 }
             }
         }

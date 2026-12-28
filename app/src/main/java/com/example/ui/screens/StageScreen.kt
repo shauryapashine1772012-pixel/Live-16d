@@ -73,6 +73,8 @@ fun StageScreen(
     onSelectSpace: (AcousticSpace) -> Unit,
     onSelectOrbitMode: (OrbitMode) -> Unit,
     onToggleOrbit: (Boolean) -> Unit,
+    onToggleSplitBand: (Boolean) -> Unit,
+    onSplitSeparationChange: (Float) -> Unit,
     onOrbitSpeedChange: (Float) -> Unit,
     onOrbitDepthChange: (Float) -> Unit,
     onSpatialWidthChange: (Float) -> Unit,
@@ -333,9 +335,9 @@ fun StageScreen(
                                         text = if (state.isCaptureActive) {
                                             state.captureStatus
                                         } else if (params.engineEnabled) {
-                                            "Engine live • Tap to enable True IRS"
+                                            "Engine live • Tap to enable Live Reverb"
                                         } else {
-                                            "Starts 16D + True IRS together in 1 tap"
+                                            "Starts Vocal/Bass 16D + Live Reverb in 1 tap"
                                         },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = if (state.isCaptureActive) EmeraldActive else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -349,7 +351,7 @@ fun StageScreen(
                                         border = BorderStroke(1.dp, StadiumViolet.copy(alpha = 0.55f)),
                                         modifier = Modifier
                                             .height(48.dp)
-                                            .testTag("live_capture_irs_button"),
+                                            .testTag("live_capture_reverb_button"),
                                     ) {
                                         Row(
                                             modifier = Modifier.padding(horizontal = 12.dp),
@@ -363,7 +365,7 @@ fun StageScreen(
                                                 modifier = Modifier.size(16.dp),
                                             )
                                             Text(
-                                                text = "Enable IRS",
+                                                text = "Enable Reverb",
                                                 style = MaterialTheme.typography.labelMedium,
                                                 color = StadiumViolet,
                                             )
@@ -386,7 +388,11 @@ fun StageScreen(
                 StudioSectionHeader(
                     icon = Icons.Rounded.Radar,
                     title = "16D Orbital Soundstage",
-                    subtitle = "Smooth 360° auto-orbit around headphones (scroll-safe)",
+                    subtitle = if (params.splitBandEnabled) {
+                        "Vocals & Bass/Low-Mid rotate on opposite ears"
+                    } else {
+                        "Smooth 360° auto-orbit around headphones"
+                    },
                     trailing = {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
@@ -408,6 +414,18 @@ fun StageScreen(
                     audioLevel = state.auditionLevel,
                     isLive = isLive,
                 )
+                if (params.splitBandEnabled) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OrbLegendPill(label = "Vocals / High", color = ElectricCyan)
+                        Spacer(modifier = Modifier.width(12.dp))
+                        OrbLegendPill(label = "Bass / Low-Mid", color = WarmAmber)
+                    }
+                }
                 Spacer(modifier = Modifier.height(12.dp))
 
                 // Quick Acoustic Metrics Strip
@@ -442,8 +460,8 @@ fun StageScreen(
             StudioSectionCard(modifier = Modifier.widthIn(max = 640.dp)) {
                 StudioSectionHeader(
                     icon = Icons.Rounded.GraphicEq,
-                    title = "IRS Acoustic Space",
-                    subtitle = "Small, Medium, Large, Hall, Stadium & Custom IRS",
+                    title = "Studio Reverb Space",
+                    subtitle = "Dry, Small, Medium, Large, Hall, Stadium & Cathedral",
                     accentColor = StadiumViolet,
                     trailing = {
                         OutlinedButton(
@@ -549,7 +567,47 @@ fun StageScreen(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Vocal / Bass Opposite Split",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "Vocals on one side, Bass & Low-Mid on the other ear",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = params.splitBandEnabled,
+                        onCheckedChange = onToggleSplitBand,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                            checkedTrackColor = WarmAmber,
+                        ),
+                        modifier = Modifier.testTag("split_band_enable_switch"),
+                    )
+                }
+                StudioSliderRow(
+                    label = "Opposite-Side Split",
+                    valueText = "${(params.splitBandSeparation * 100).toInt()}%",
+                    value = params.splitBandSeparation,
+                    valueRange = 0f..1f,
+                    onValueChange = onSplitSeparationChange,
+                    enabled = params.orbitEnabled && params.splitBandEnabled,
+                    accentColor = WarmAmber,
+                    helperText = "Higher = stronger Vocal L/R vs Bass & Low-Mid separation",
+                    testTag = "slider_split_separation",
+                )
+                Spacer(modifier = Modifier.height(4.dp))
                 StudioSliderRow(
                     label = "Orbit Speed",
                     valueText = String.format(Locale.US, "%.2f Hz", params.orbitSpeedHz),
@@ -629,6 +687,36 @@ private fun MetricChip(
                 text = value,
                 style = MaterialTheme.typography.labelLarge,
                 color = accent,
+            )
+        }
+    }
+}
+
+@Composable
+private fun OrbLegendPill(
+    label: String,
+    color: androidx.compose.ui.graphics.Color,
+) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = color.copy(alpha = 0.14f),
+        border = BorderStroke(0.8.dp, color.copy(alpha = 0.45f)),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(color),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.90f),
             )
         }
     }

@@ -18,9 +18,10 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 /**
- * Clean, glitch-free 48/44.1kHz stereo AudioTrack synthesizer routed through [IrsReverbProcessor]
- * with URGENT_AUDIO priority, generous buffer headroom, smooth startup fade-in, and
- * ALLOW_CAPTURE_BY_NONE so previewing never collides with Live Capture.
+ * Clean 48/44.1kHz stereo audition synth routed through [StudioReverbProcessor].
+ * Plays BOTH a rich Bass/Low-Mid pulse (< 280 Hz) AND a warm vocal-range chord melody
+ * (520–1050 Hz) so tapping "Hear 16D" instantly demonstrates Vocals on one side,
+ * Bass & Low-Mid on the opposite side, and clean built-in Studio Reverb!
  */
 class AuditionSynthEngine(
     private val getParams: () -> AudioDspParams,
@@ -95,22 +96,26 @@ class AuditionSynthEngine(
             return
         }
 
-        val processor = IrsReverbProcessor(sampleRate)
+        val processor = StudioReverbProcessor(sampleRate)
         val bufL = FloatArray(framesPerBuffer)
         val bufR = FloatArray(framesPerBuffer)
         val pcmBuffer = ShortArray(framesPerBuffer * 2)
 
-        // Lush minor-9th / major-7th ambient chord progression (Hz)
-        val chords = arrayOf(
-            floatArrayOf(146.83f, 220.00f, 261.63f, 329.63f), // Dm7
-            floatArrayOf(174.61f, 220.00f, 261.63f, 349.23f), // Fmaj7
-            floatArrayOf(130.81f, 196.00f, 246.94f, 293.66f), // Cmaj9
-            floatArrayOf(110.00f, 164.81f, 196.00f, 261.63f), // Am7
+        // Separate Bass/Low-Mid notes vs bright Vocal/Mid-High harmony notes so Split-Band 16D shines!
+        val bassNotes = floatArrayOf(73.42f, 87.31f, 65.41f, 55.00f) // D2, F2, C2, A1
+        val vocalChords = arrayOf(
+            floatArrayOf(587.33f, 698.46f, 880.00f), // Dm vocal pad
+            floatArrayOf(523.25f, 659.25f, 880.00f), // Fmaj vocal pad
+            floatArrayOf(523.25f, 587.33f, 783.99f), // Cmaj9 vocal pad
+            floatArrayOf(440.00f, 523.25f, 659.25f), // Am vocal pad
         )
-        val phases = DoubleArray(4)
-        var subPhase = 0.0
+        val vocalPhases = DoubleArray(3)
+        var bassPhase = 0.0
+        var lowMidPhase = 0.0
+        var vibratoPhase = 0.0
         var totalFrames = 0L
-        var envState = 0f
+        var bassEnv = 0f
+        var vocalEnv = 0f
         var fadeDone = 0
         val fadeTotal = (sampleRate * 0.035f).toInt().coerceAtLeast(256)
 
@@ -120,35 +125,54 @@ class AuditionSynthEngine(
             while (scope.isActive && _isPlaying.value) {
                 val p = getParams()
                 val angle = getOrbitAngleRad()
-                val bassGain = 0.14f + p.bassBoost * 0.24f
+                val bassGain = 0.34f + p.bassBoost * 0.28f
 
                 for (i in 0 until framesPerBuffer) {
-                    val beatTimeSec = (totalFrames % (sampleRate * 3L)).toFloat() / sampleRate
-                    val chordIndex = ((totalFrames / (sampleRate * 3L)) % chords.size).toInt()
-                    val chord = chords[chordIndex]
+                    val chordLen = sampleRate * 3L
+                    val chordIdx = ((totalFrames / chordLen) % bassNotes.size).toInt()
+                    val beatTimeSec = (totalFrames % (sampleRate / 2L)).toFloat() / sampleRate // rhythmic pulse
+                    val barTimeSec = (totalFrames % chordLen).toFloat() / sampleRate
 
-                    val targetEnv = when {
-                        beatTimeSec < 0.03f -> beatTimeSec / 0.03f
-                        beatTimeSec < 0.42f -> 1f - (beatTimeSec - 0.03f) * 1.1f
-                        beatTimeSec < 1.25f -> (0.57f - (beatTimeSec - 0.42f) * 0.68f).coerceAtLeast(0f)
+                    // Punchy Bass / Low-Mid rhythmic pulse (~120 BPM)
+                    val targetBassEnv = when {
+                        beatTimeSec < 0.02f -> beatTimeSec / 0.02f
+                        beatTimeSec < 0.26f -> 1f - (beatTimeSec - 0.02f) * 3.2f
+                        else -> 0.10f
+                    }.coerceIn(0f, 1f)
+                    bassEnv += (targetBassEnv - bassEnv) * 0.012f
+
+                    // Smooth expressive vocal-like swell across each chord
+                    val targetVocalEnv = when {
+                        barTimeSec < 0.08f -> barTimeSec / 0.08f
+                        barTimeSec < 1.80f -> 0.88f - (barTimeSec - 0.08f) * 0.16f
+                        barTimeSec < 2.65f -> (0.60f - (barTimeSec - 1.80f) * 0.65f).coerceAtLeast(0f)
                         else -> 0f
-                    }
-                    envState += (targetEnv - envState) * 0.006f
+                    }.coerceIn(0f, 1f)
+                    vocalEnv += (targetVocalEnv - vocalEnv) * 0.005f
 
-                    var sample = 0f
-                    for (v in 0 until 4) {
-                        val freq = chord[v].toDouble()
-                        phases[v] += (2.0 * PI * freq) / sampleRate
-                        if (phases[v] > 2.0 * PI) phases[v] -= 2.0 * PI
-                        val fundamental = sin(phases[v]).toFloat()
-                        val overtone = sin(phases[v] * 2.0).toFloat() * 0.20f
-                        sample += (fundamental + overtone) * 0.14f
-                    }
-                    subPhase += (2.0 * PI * (chord[0] * 0.5)) / sampleRate
-                    if (subPhase > 2.0 * PI) subPhase -= 2.0 * PI
-                    sample += sin(subPhase).toFloat() * bassGain * 0.34f
+                    // Deep sub + warm low-mid body (< 260 Hz)
+                    val bFreq = bassNotes[chordIdx].toDouble()
+                    bassPhase += (2.0 * PI * bFreq) / sampleRate
+                    if (bassPhase > 2.0 * PI) bassPhase -= 2.0 * PI
+                    lowMidPhase += (2.0 * PI * bFreq * 2.0) / sampleRate
+                    if (lowMidPhase > 2.0 * PI) lowMidPhase -= 2.0 * PI
+                    val bassSample = (sin(bassPhase).toFloat() * 0.72f + sin(lowMidPhase).toFloat() * 0.36f) *
+                        bassEnv * bassGain
 
-                    val dry = sample * envState
+                    // Warm vocal-range chord pad with gentle vibrato (440–880 Hz)
+                    vibratoPhase += (2.0 * PI * 4.8) / sampleRate
+                    if (vibratoPhase > 2.0 * PI) vibratoPhase -= 2.0 * PI
+                    val vib = 1.0 + sin(vibratoPhase) * 0.0035
+                    var vocalSample = 0f
+                    val vChord = vocalChords[chordIdx]
+                    for (v in vChord.indices) {
+                        vocalPhases[v] += (2.0 * PI * vChord[v].toDouble() * vib) / sampleRate
+                        if (vocalPhases[v] > 2.0 * PI) vocalPhases[v] -= 2.0 * PI
+                        vocalSample += (sin(vocalPhases[v]).toFloat() + sin(vocalPhases[v] * 2.0).toFloat() * 0.18f) * 0.16f
+                    }
+                    vocalSample *= vocalEnv
+
+                    val dry = (bassSample + vocalSample).coerceIn(-1f, 1f)
                     bufL[i] = dry
                     bufR[i] = dry
                     totalFrames++

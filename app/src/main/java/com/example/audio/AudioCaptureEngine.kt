@@ -22,15 +22,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * Clean, zero-feedback real-time internal audio capture + True IRS Reverb + Ping-Pong Echo engine
- * (Android 10+ / API 29+).
- *
- * Studio reliability hardening:
- * - URGENT_AUDIO thread priority + generous 16x jitter buffers eliminate crackling & underruns
- * - Prefilled silent startup + 45ms smooth fade-in ramp eliminate start pops/noise bursts
- * - MediaProjection.Callback registered cleanly for Android 14/15 system-stop resilience
- * - ALLOW_CAPTURE_BY_NONE + excludeUid(myUid()) prevent any OS feedback loop
- * - Clean `wetOnly = true` mode prevents dry doubling/phasing noise while 16D rotates natively
+ * Clean, zero-feedback real-time internal audio capture + built-in Studio Reverb & Echo engine
+ * (Android 10+ / API 29+). Outputs a pure wet-only reverb/echo tail underneath the playing app
+ * while Split-Band 16D separates Vocals and Bass/Low-Mid across opposite ears natively.
  */
 class AudioCaptureEngine(
     private val getParams: () -> AudioDspParams,
@@ -53,7 +47,7 @@ class AudioCaptureEngine(
     private val _captureLevel = MutableStateFlow(0f)
     val captureLevel: StateFlow<Float> = _captureLevel.asStateFlow()
 
-    private val _captureStatus = MutableStateFlow("Off — using system DSP rack")
+    private val _captureStatus = MutableStateFlow("Off — using system reverb")
     val captureStatus: StateFlow<String> = _captureStatus.asStateFlow()
 
     val isSupported: Boolean
@@ -80,7 +74,7 @@ class AudioCaptureEngine(
         }
 
         _isCapturing.value = true
-        _captureStatus.value = "Starting clean True IRS..."
+        _captureStatus.value = "Starting Built-in Live Reverb..."
 
         captureJob = scope.launch {
             runCaptureLoop(mediaProjection)
@@ -102,7 +96,7 @@ class AudioCaptureEngine(
         }
         runCatching { proj?.stop() }
         _captureLevel.value = 0f
-        _captureStatus.value = "Off — using system DSP rack"
+        _captureStatus.value = "Off — using system reverb"
     }
 
     fun reportStatus(message: String) {
@@ -113,7 +107,6 @@ class AudioCaptureEngine(
     private fun runCaptureLoop(projection: MediaProjection) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
 
-        // Promote thread priority to eliminate scheduling pops & crackles
         runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) }
 
         val sampleRate = chooseSupportedSampleRate()
@@ -165,12 +158,11 @@ class AudioCaptureEngine(
 
         if (recorder.state != AudioRecord.STATE_INITIALIZED) {
             runCatching { recorder.release() }
-            _captureStatus.value = "Capture init failed — retry Enable IRS"
+            _captureStatus.value = "Init failed — tap Enable Reverb"
             _isCapturing.value = false
             return
         }
 
-        // OS-level anti-feedback flag: guarantees our reverb output can NEVER be recaptured
         val outAttrs = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
@@ -200,7 +192,7 @@ class AudioCaptureEngine(
             return
         }
 
-        val processor = IrsReverbProcessor(sampleRate)
+        val processor = StudioReverbProcessor(sampleRate)
         val inPcm = ShortArray(framesPerBuffer * 2)
         val outPcm = ShortArray(framesPerBuffer * 2)
         val bufL = FloatArray(framesPerBuffer)
@@ -211,11 +203,10 @@ class AudioCaptureEngine(
 
         try {
             activeRecorder = recorder
-            // Pre-fill silence so AudioTrack starts smoothly without an initial pop
             player.write(outPcm, 0, outPcm.size)
             recorder.startRecording()
             player.play()
-            _captureStatus.value = "True IRS ON (${sampleRate / 1000} kHz clean wet-only)"
+            _captureStatus.value = "Live Reverb ON (${sampleRate / 1000} kHz clean)"
 
             while (scope.isActive && _isCapturing.value) {
                 val shortsRead = recorder.read(inPcm, 0, inPcm.size, AudioRecord.READ_BLOCKING)
@@ -239,11 +230,11 @@ class AudioCaptureEngine(
                 if (inputPeak < 0.002f) {
                     silentBuffers++
                     if (silentBuffers == 80) {
-                        _captureStatus.value = "True IRS ready — play non-DRM audio"
+                        _captureStatus.value = "Live Reverb ready — play non-DRM audio"
                     }
                 } else {
                     if (silentBuffers >= 80) {
-                        _captureStatus.value = "True IRS ON (${sampleRate / 1000} kHz clean wet-only)"
+                        _captureStatus.value = "Live Reverb ON (${sampleRate / 1000} kHz clean)"
                     }
                     silentBuffers = 0
                 }

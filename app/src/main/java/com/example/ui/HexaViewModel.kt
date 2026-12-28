@@ -6,7 +6,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -15,8 +14,8 @@ import com.example.audio.AdbDiagnosticsHelper
 import com.example.audio.AudioDspParams
 import com.example.audio.AudioPreset
 import com.example.audio.BuiltInPresets
-import com.example.audio.CustomIrsStore
 import com.example.audio.GlobalAudioEngine
+import com.example.audio.ReverbBackend
 import com.example.audio.ReverbFocusTab
 import com.example.audio.SpatialAudioService
 import com.example.audio.SystemDiagnostics
@@ -53,7 +52,7 @@ data class HexaUiState(
     val isAuditionPlaying: Boolean = false,
     val auditionLevel: Float = 0f,
     val isCaptureActive: Boolean = false,
-    val captureStatus: String = "Off — using system DSP rack",
+    val captureStatus: String = "Off — using system reverb",
     val captureLevel: Float = 0f,
     val captureSupported: Boolean = GlobalAudioEngine.captureEngine.isSupported,
     val diagnostics: SystemDiagnostics = SystemDiagnostics(),
@@ -75,7 +74,6 @@ class HexaViewModel(application: Application) : AndroidViewModel(application) {
     init {
         viewModelScope.launch {
             val saved = repo.getSnapshot()
-            // Restore params while keeping engineEnabled synced with live service state
             val restored = saved.params.copy(
                 engineEnabled = GlobalAudioEngine.runtime.value.serviceRunning && saved.params.engineEnabled,
             )
@@ -162,15 +160,15 @@ class HexaViewModel(application: Application) : AndroidViewModel(application) {
 
         if (enabled) {
             SpatialAudioService.start(ctx)
-            showToast(toastText ?: "Live 16D + True IRS starting...")
+            showToast(toastText ?: "Live 16D + Reverb starting...")
         } else {
             SpatialAudioService.stopCapture(ctx)
             if (_uiState.value.keepAliveEnabled) {
                 SpatialAudioService.refresh(ctx)
-                showToast(toastText ?: "Engine & IRS paused")
+                showToast(toastText ?: "Engine & Reverb paused")
             } else {
                 SpatialAudioService.stop(ctx)
-                showToast(toastText ?: "Live 16D & IRS stopped")
+                showToast(toastText ?: "Live 16D stopped")
             }
         }
         persistParamsDebounced(updated, _uiState.value.activePresetId)
@@ -201,38 +199,18 @@ class HexaViewModel(application: Application) : AndroidViewModel(application) {
     fun startLiveCapture(resultCode: Int, data: Intent) {
         val ctx = getApplication<Application>()
         SpatialAudioService.startCapture(ctx, resultCode, data)
-        showToast("True IRS Live Capture started")
+        showToast("Built-in Live Reverb activated")
     }
 
     fun stopLiveCapture() {
         val ctx = getApplication<Application>()
         SpatialAudioService.stopCapture(ctx)
-        showToast("Live Capture stopped")
+        showToast("Live Reverb overlay stopped")
     }
 
-    fun loadCustomIrsUri(uri: Uri) {
-        val ctx = getApplication<Application>()
-        viewModelScope.launch {
-            val displayName = withContext(Dispatchers.IO) {
-                runCatching {
-                    ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-                        ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
-                }.getOrNull() ?: "Custom IRS.wav"
-            }
-            val result = withContext(Dispatchers.IO) {
-                CustomIrsStore.loadFromUri(ctx, uri, displayName)
-            }
-            result.onSuccess { loadedName ->
-                val updated = _uiState.value.params
-                    .withSpaceDefaults(AcousticSpace.CUSTOM_IRS)
-                    .copy(customIrsName = loadedName)
-                applyParams(updated, presetId = "custom_irs")
-                _uiState.update { it.copy(reverbFocusTab = ReverbFocusTab.STADIUM) }
-                showToast("Loaded IRS: $loadedName")
-            }.onFailure { err ->
-                showToast(err.message ?: "Could not load .wav IRS file")
-            }
-        }
+    fun selectReverbBackend(backend: ReverbBackend) {
+        updateParams { it.copy(reverbBackend = backend) }
+        showToast("Reverb engine: ${backend.label}")
     }
 
     fun selectAcousticSpace(space: AcousticSpace) {
@@ -242,7 +220,6 @@ class HexaViewModel(application: Application) : AndroidViewModel(application) {
                 AcousticSpace.HALL,
                 AcousticSpace.STADIUM,
                 AcousticSpace.CATHEDRAL,
-                AcousticSpace.CUSTOM_IRS,
             )
         ) {
             _uiState.update { it.copy(reverbFocusTab = ReverbFocusTab.STADIUM) }
@@ -396,10 +373,10 @@ class HexaViewModel(application: Application) : AndroidViewModel(application) {
     fun resetRoomDefaults() {
         updateParams {
             it.copy(
-                roomLevel = 0.56f,
-                roomDensity = 0.80f,
-                diffusion = 0.82f,
-                earlyReflections = 0.60f,
+                roomLevel = 0.68f,
+                roomDensity = 0.84f,
+                diffusion = 0.84f,
+                earlyReflections = 0.68f,
             )
         }
         showToast("Room parameters reset")
@@ -409,22 +386,22 @@ class HexaViewModel(application: Application) : AndroidViewModel(application) {
         updateParams {
             it.copy(
                 stadiumMix = 0.88f,
-                preDelayMs = 64f,
-                hfDampingRatio = 0.72f,
+                preDelayMs = 60f,
+                hfDampingRatio = 0.78f,
                 decayTimeMs = 8200f,
             )
         }
-        showToast("Stadium parameters reset")
+        showToast("Hall / Stadium parameters reset")
     }
 
     fun resetEchoDefaults() {
         updateParams {
             it.copy(
                 echoEnabled = true,
-                echoDelayMs = 420f,
-                echoFeedback = 0.50f,
-                echoMix = 0.42f,
-                echoPingPong = 0.78f,
+                echoDelayMs = 390f,
+                echoFeedback = 0.42f,
+                echoMix = 0.36f,
+                echoPingPong = 0.80f,
             )
         }
         showToast("Echo parameters reset")
@@ -454,7 +431,6 @@ class HexaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
-        // Keep SpatialAudioService running across activity destruction; only stop audition synth UI preview
         GlobalAudioEngine.auditionSynth.stop()
         super.onCleared()
     }

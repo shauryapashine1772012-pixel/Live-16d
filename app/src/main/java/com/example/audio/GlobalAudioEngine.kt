@@ -41,6 +41,7 @@ data class EngineRuntimeSnapshot(
 )
 
 private const val EFFECT_PRIORITY = 1000
+private val SPLIT_BAND_FREQS = floatArrayOf(65f, 150f, 320f, 950f, 2600f, 7200f)
 
 private class SessionEffectRack(val sessionId: Int, var packageName: String) {
     var dynamics: DynamicsProcessing? = null
@@ -52,53 +53,67 @@ private class SessionEffectRack(val sessionId: Int, var packageName: String) {
 
     private val attachNotes = mutableListOf<String>()
 
+    // Reusable per-band EqBand objects for zero-GC 40Hz Split-Band 16D updates
+    private val bandLeft = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        Array(SPLIT_BAND_FREQS.size) { idx ->
+            DynamicsProcessing.EqBand(true, SPLIT_BAND_FREQS[idx], 0f)
+        }
+    } else null
+
+    private val bandRight = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        Array(SPLIT_BAND_FREQS.size) { idx ->
+            DynamicsProcessing.EqBand(true, SPLIT_BAND_FREQS[idx], 0f)
+        }
+    } else null
+
     fun attach(): List<String> {
         attachNotes.clear()
         val attached = mutableListOf<String>()
 
-        // 1. DynamicsProcessing (API 28+) — TIME_RESOLUTION gives smoother, lower-latency 16D panning on Android 11
+        // 1. DynamicsProcessing (API 28+) — 6-band stereo Pre-EQ enables true Split-Band 16D
+        // (Vocals on one side, Bass & Low-Mid on the opposite side) with low-latency TIME_RESOLUTION.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             dynamics = runCatching {
                 val config = DynamicsProcessing.Config.Builder(
                     DynamicsProcessing.VARIANT_FAVOR_TIME_RESOLUTION,
                     2, // stereo channels: 0 = Left, 1 = Right
-                    true, 5, // pre-EQ with 5 bands
-                    false, 0, // MBC off for clean low-latency dynamics
-                    false, 0, // post-EQ off
-                    true, // soft limiter on so loud reverb never clips
+                    true, SPLIT_BAND_FREQS.size, // 6-band stereo Pre-EQ for Split-Band 16D
+                    false, 0,
+                    false, 0,
+                    true, // soft limiter prevents any clipping
                 ).build()
                 DynamicsProcessing(EFFECT_PRIORITY, sessionId, config).also { dp ->
                     runCatching {
                         val limiter = DynamicsProcessing.Limiter(
-                            true, // inUse
-                            true, // enabled
-                            0,    // linkGroup
-                            2f,   // attackTime ms
-                            80f,  // releaseTime ms
-                            8f,   // ratio
-                            -1.5f,// threshold dB
-                            0f,   // postGain dB
+                            true,
+                            true,
+                            0,
+                            2f,
+                            80f,
+                            8f,
+                            -1.5f,
+                            0f,
                         )
                         dp.setLimiterAllChannelsTo(limiter)
                     }
-                    attached.add("16D Pan")
-                    attachNotes.add("DP:OK(T)")
+                    attached.add("16D Split")
+                    attachNotes.add("DP:OK(6b-T)")
                 }
             }.recoverCatching {
                 val fallbackConfig = DynamicsProcessing.Config.Builder(
                     DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
-                    2, true, 5, false, 0, false, 0, true,
+                    2, true, SPLIT_BAND_FREQS.size, false, 0, false, 0, true,
                 ).build()
                 DynamicsProcessing(EFFECT_PRIORITY, sessionId, fallbackConfig).also {
-                    attached.add("16D Pan")
-                    attachNotes.add("DP:OK(F)")
+                    attached.add("16D Split")
+                    attachNotes.add("DP:OK(6b-F)")
                 }
             }.onFailure { e ->
                 attachNotes.add("DP:${e.javaClass.simpleName}")
             }.getOrNull()
         }
 
-        // 2. Equalizer — universal Room/Stadium tonal voicing across almost all Android phones
+        // 2. Equalizer — universal tonal voicing across Android devices
         equalizer = runCatching {
             Equalizer(EFFECT_PRIORITY, sessionId).also {
                 attached.add("EQ")
@@ -108,7 +123,7 @@ private class SessionEffectRack(val sessionId: Int, var packageName: String) {
             attachNotes.add("EQ:${e.javaClass.simpleName}")
         }.getOrNull()
 
-        // 3. EnvironmentalReverb — Room, Stadium, Decay Time, Pre-Delay, Diffusion
+        // 3. EnvironmentalReverb — Room, Hall, Stadium, Decay, Pre-Delay, Diffusion
         envReverb = runCatching {
             EnvironmentalReverb(EFFECT_PRIORITY, sessionId).also {
                 attached.add("EnvReverb")
@@ -118,7 +133,7 @@ private class SessionEffectRack(val sessionId: Int, var packageName: String) {
             attachNotes.add("EnvRev:${e.javaClass.simpleName}")
         }.getOrNull()
 
-        // 4. PresetReverb — reliable companion/fallback whenever EnvReverb rejects setters
+        // 4. PresetReverb — reliable Android 11 reverb engine for Small/Med/Large/Hall/Plate
         presetReverb = runCatching {
             PresetReverb(EFFECT_PRIORITY, sessionId).also {
                 attached.add("PresetRev")
@@ -128,7 +143,7 @@ private class SessionEffectRack(val sessionId: Int, var packageName: String) {
             attachNotes.add("PreRev:${e.javaClass.simpleName}")
         }.getOrNull()
 
-        // 5. Virtualizer — spatial width modulated dynamically with 16D orbit
+        // 5. Virtualizer — spatial width modulated dynamically with orbit
         virtualizer = runCatching {
             Virtualizer(EFFECT_PRIORITY, sessionId).also {
                 attached.add("Virtualizer")
@@ -138,7 +153,7 @@ private class SessionEffectRack(val sessionId: Int, var packageName: String) {
             attachNotes.add("Virt:${e.javaClass.simpleName}")
         }.getOrNull()
 
-        // 6. BassBoost — low-end depth punch
+        // 6. BassBoost — warm low-end depth punch
         bassBoost = runCatching {
             BassBoost(EFFECT_PRIORITY, sessionId).also {
                 attached.add("BassBoost")
@@ -152,7 +167,7 @@ private class SessionEffectRack(val sessionId: Int, var packageName: String) {
     }
 
     fun attachedNames(): List<String> = buildList {
-        if (dynamics != null) add("16D Pan")
+        if (dynamics != null) add("16D Split")
         if (equalizer != null) add("EQ")
         if (envReverb != null) add("EnvRev")
         if (presetReverb != null) add("PreRev")
@@ -167,47 +182,17 @@ private class SessionEffectRack(val sessionId: Int, var packageName: String) {
         applyOrbitFrame(params, orbitAngleRad, bypassForCapture)
     }
 
-    /**
-     * Applies Pre-EQ, Equalizer, EnvironmentalReverb (with PresetReverb fallback), and BassBoost.
-     * When True IRS Live Capture is active (wet-only mode), only system reverb effects are bypassed
-     * so there is ZERO double-reverb muddiness while EQ & BassBoost keep enhancing playback.
-     */
     fun applyStaticEffects(params: AudioDspParams, bypassForCapture: Boolean = false) {
         val active = params.engineEnabled
-        val reverbActive = active && !bypassForCapture
+        val wantReverb = active && !bypassForCapture && params.space != AcousticSpace.OFF
 
-        // 1. DynamicsProcessing Pre-EQ (only updated on param change — eliminates zipper glitches!)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             dynamics?.let { dp ->
-                runCatching {
-                    dp.enabled = active
-                    if (active) {
-                        val bassDb = params.bassBoost * 2.5f + params.roomLevel * 1.0f
-                        val midScoopDb = -params.stadiumMix * 2.0f
-                        val airDb = (params.hfDampingRatio - 0.7f) * 3.5f + params.stadiumMix * 2.2f
-                        val bandFreqs = floatArrayOf(65f, 220f, 800f, 3200f, 10000f)
-                        val bandGains = floatArrayOf(
-                            bassDb.coerceIn(-4f, 4.5f),
-                            (params.roomLevel * 2.0f - params.stadiumMix * 1.2f).coerceIn(-4f, 4f),
-                            midScoopDb.coerceIn(-4f, 4f),
-                            (airDb * 0.75f).coerceIn(-4f, 5.5f),
-                            airDb.coerceIn(-4f, 6f),
-                        )
-                        val preEq = DynamicsProcessing.Eq(true, true, 5)
-                        for (b in 0 until 5) {
-                            preEq.getBand(b).apply {
-                                isEnabled = true
-                                cutoffFrequency = bandFreqs[b]
-                                gain = bandGains[b]
-                            }
-                        }
-                        dp.setPreEqAllChannelsTo(preEq)
-                    }
-                }
+                runCatching { dp.enabled = active }
             }
         }
 
-        // 2. Universal 5-Band Equalizer
+        // Universal Equalizer
         equalizer?.let { eq ->
             runCatching {
                 val range = eq.bandLevelRange
@@ -215,16 +200,16 @@ private class SessionEffectRack(val sessionId: Int, var packageName: String) {
                 val maxMb = range[1].toInt()
                 val count = eq.numberOfBands.toInt()
                 if (active && count > 0) {
-                    val bassTarget = (params.bassBoost * 0.38f + params.roomLevel * 0.14f).coerceIn(0f, 0.75f)
-                    val airTarget = (params.stadiumMix * 0.45f + (params.hfDampingRatio / 2f) * 0.35f).coerceIn(0f, 0.85f)
+                    val bassTarget = (params.bassBoost * 0.42f + params.roomLevel * 0.10f).coerceIn(0f, 0.72f)
+                    val airTarget = (params.stadiumMix * 0.36f + (params.hfDampingRatio / 2f) * 0.32f).coerceIn(0f, 0.75f)
                     for (b in 0 until count) {
                         val pos = if (count > 1) b.toFloat() / (count - 1) else 0.5f
                         val gainNorm = when {
-                            pos < 0.25f -> bassTarget * 0.60f
-                            pos < 0.5f -> (params.roomLevel * 0.20f - params.stadiumMix * 0.18f)
-                            pos < 0.75f -> (params.echoMix * 0.18f)
-                            else -> airTarget * 0.62f
-                        }.coerceIn(-0.35f, 0.65f)
+                            pos < 0.28f -> bassTarget * 0.58f
+                            pos < 0.52f -> (params.roomLevel * 0.14f - params.stadiumMix * 0.08f)
+                            pos < 0.78f -> (params.echoMix * 0.16f + 0.08f)
+                            else -> airTarget * 0.56f
+                        }.coerceIn(-0.28f, 0.62f)
                         val mb = (gainNorm * maxMb).toInt().coerceIn(minMb, maxMb).toShort()
                         runCatching { eq.setBandLevel(b.toShort(), mb) }
                     }
@@ -233,20 +218,21 @@ private class SessionEffectRack(val sessionId: Int, var packageName: String) {
             }
         }
 
-        // 3. EnvironmentalReverb — set each property individually before enabling (bypassed during Live Capture True IRS)
-        var envReverbActuallyEnabled = false
+        // Dual-engine Reverb selection: AUTO (Env -> Preset fallback), ENV, or PRESET
+        val tryEnv = wantReverb && (params.reverbBackend == ReverbBackend.AUTO || params.reverbBackend == ReverbBackend.ENV)
+        var envActuallyEnabled = false
         envReverb?.let { er ->
-            if (reverbActive) {
-                val roomMb = ((-4000f) + params.roomLevel * 4000f).toInt().coerceIn(-9000, 0).toShort()
-                val roomHfMb = ((-2600f) + params.hfDampingRatio.coerceIn(0.1f, 2f) * 1300f)
+            if (tryEnv) {
+                val roomMb = ((-2800f) + params.roomLevel * 2800f).toInt().coerceIn(-9000, 0).toShort()
+                val roomHfMb = ((-2200f) + params.hfDampingRatio.coerceIn(0.1f, 2f) * 1100f)
                     .toInt().coerceIn(-9000, 0).toShort()
                 val decayMs = params.decayTimeMs.toInt().coerceIn(100, 20000)
                 val decayHfRatio = (params.hfDampingRatio * 1000f).toInt().coerceIn(100, 2000).toShort()
-                val reflectionsMb = ((-3000f) + params.earlyReflections * 4000f)
+                val reflectionsMb = ((-2200f) + params.earlyReflections * 3200f)
                     .toInt().coerceIn(-9000, 1000).toShort()
-                val reflectionsDelayMs = (params.echoDelayMs * 0.25f).toInt().coerceIn(0, 300)
-                val reverbBaseMb = -2600f + params.stadiumMix * 4600f
-                val echoLiftMb = if (params.echoEnabled) params.echoMix * 500f else 0f
+                val reflectionsDelayMs = (params.echoDelayMs * 0.22f).toInt().coerceIn(0, 300)
+                val reverbBaseMb = -1600f + params.stadiumMix * 3600f
+                val echoLiftMb = if (params.echoEnabled) params.echoMix * 400f else 0f
                 val reverbLevelMb = (reverbBaseMb + echoLiftMb).toInt().coerceIn(-9000, 2000).toShort()
                 val reverbDelayMs = params.preDelayMs.toInt().coerceIn(0, 100)
                 val diffusionPermille = (params.diffusion * 1000f).toInt().coerceIn(0, 1000).toShort()
@@ -264,23 +250,27 @@ private class SessionEffectRack(val sessionId: Int, var packageName: String) {
                 runCatching { er.density = densityPermille }
             }
             runCatching {
-                er.enabled = reverbActive
-                envReverbActuallyEnabled = er.enabled
+                er.enabled = tryEnv
+                envActuallyEnabled = er.enabled
             }
         }
 
-        // 4. PresetReverb — clean fallback ONLY when EnvironmentalReverb is unavailable/disabled
+        val usePreset = wantReverb && (
+            params.reverbBackend == ReverbBackend.PRESET ||
+                (params.reverbBackend == ReverbBackend.AUTO && !envActuallyEnabled)
+            )
         presetReverb?.let { pr ->
-            val usePreset = reverbActive && !envReverbActuallyEnabled
             runCatching {
                 if (usePreset) {
                     pr.preset = params.space.presetReverbId
+                } else {
+                    pr.preset = PresetReverb.PRESET_NONE
                 }
                 pr.enabled = usePreset
             }
         }
 
-        // 5. BassBoost
+        // BassBoost
         bassBoost?.let { bb ->
             runCatching {
                 if (active && bb.strengthSupported) {
@@ -290,13 +280,13 @@ private class SessionEffectRack(val sessionId: Int, var packageName: String) {
             }
         }
 
-        // 6. Virtualizer mode & enable — set ONLY on parameter change (never inside 40Hz orbit loop!)
+        // Virtualizer mode & enable — set ONLY on parameter change (never inside 40Hz orbit loop!)
         virtualizer?.let { virt ->
             runCatching {
                 if (active) {
                     runCatching { virt.forceVirtualizationMode(Virtualizer.VIRTUALIZATION_MODE_AUTO) }
                     if (virt.strengthSupported) {
-                        virt.setStrength((params.spatialWidth * 850f).toInt().coerceIn(0, 1000).toShort())
+                        virt.setStrength((params.spatialWidth * 860f).toInt().coerceIn(0, 1000).toShort())
                     }
                 }
                 virt.enabled = active
@@ -305,29 +295,100 @@ private class SessionEffectRack(val sessionId: Int, var packageName: String) {
     }
 
     /**
-     * Ultra-smooth fast orbit modulation (~40Hz): updates ONLY stereo channel gains (+/-18 dB)
-     * and Virtualizer strength without touching Pre-EQ or Reverb filter memory.
+     * Smooth ~40Hz orbital modulation:
+     * - When Split-Band 16D is ON: uses per-channel 6-band Pre-EQ so Vocals/Mid-High orbit to
+     *   one ear while Bass & Low-Mid orbit 180° opposite to the other ear!
+     * - When Split-Band 16D is OFF: classic full-mix stereo L/R panning (±18 dB).
      */
     fun applyOrbitFrame(params: AudioDspParams, orbitAngleRad: Float, bypassForCapture: Boolean = false) {
         val active = params.engineEnabled
         val depth = if (params.orbitEnabled) params.orbitDepth.coerceIn(0f, 1f) else 0f
         val panSin = sin(orbitAngleRad.toDouble()).toFloat() * depth // -1 (L) .. +1 (R)
-        val frontBackCos = cos(orbitAngleRad.toDouble()).toFloat() * depth // +1 front .. -1 rear
+        val frontBackCos = cos(orbitAngleRad.toDouble()).toFloat() * depth
         val orbitWave = 0.5f + 0.5f * abs(panSin)
+        val splitActive = active && params.splitBandEnabled && params.splitBandSeparation > 0.02f
+        val splitSep = params.splitBandSeparation.coerceIn(0f, 1f)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             dynamics?.let { dp ->
+                val bL = bandLeft
+                val bR = bandRight
                 runCatching {
-                    if (active) {
-                        val panSwingDb = 18.0f * depth
-                        val distanceDropDb = ((1f - frontBackCos) * 0.5f) * 4.0f
-                        val gainLeftDb = (-panSin * panSwingDb - distanceDropDb).coerceIn(-26f, 2.5f)
-                        val gainRightDb = (panSin * panSwingDb - distanceDropDb).coerceIn(-26f, 2.5f)
-                        dp.setInputGainbyChannel(0, gainLeftDb)
-                        dp.setInputGainbyChannel(1, gainRightDb)
-                    } else {
+                    if (!active) {
                         dp.setInputGainbyChannel(0, 0f)
                         dp.setInputGainbyChannel(1, 0f)
+                        if (bL != null && bR != null) {
+                            for (idx in SPLIT_BAND_FREQS.indices) {
+                                bL[idx].gain = 0f
+                                bR[idx].gain = 0f
+                                dp.setPreEqBandByChannelIndex(0, idx, bL[idx])
+                                dp.setPreEqBandByChannelIndex(1, idx, bR[idx])
+                            }
+                        }
+                    } else if (splitActive && bL != null && bR != null) {
+                        // Keep overall input level balanced while opposite frequency bands swing L <-> R
+                        val distDropDb = ((1f - frontBackCos) * 0.5f) * 2.5f
+                        dp.setInputGainbyChannel(0, -distDropDb)
+                        dp.setInputGainbyChannel(1, -distDropDb)
+
+                        val bassBaseDb = params.bassBoost * 2.2f
+                        val airBaseDb = (params.hfDampingRatio - 0.7f) * 2.2f
+
+                        // Positive panSin -> Vocal swings RIGHT (+dB R, cut L); Bass/Low-Mid swings LEFT (+dB L, cut R)
+                        val bassBoostL = (panSin.coerceAtLeast(0f)) * 2.8f * splitSep
+                        val bassCutL = ((-panSin).coerceAtLeast(0f)) * 16.5f * splitSep
+                        val bassBoostR = ((-panSin).coerceAtLeast(0f)) * 2.8f * splitSep
+                        val bassCutR = (panSin.coerceAtLeast(0f)) * 16.5f * splitSep
+
+                        val vocalBoostL = ((-panSin).coerceAtLeast(0f)) * 3.2f * splitSep
+                        val vocalCutL = (panSin.coerceAtLeast(0f)) * 17.5f * splitSep
+                        val vocalBoostR = (panSin.coerceAtLeast(0f)) * 3.2f * splitSep
+                        val vocalCutR = ((-panSin).coerceAtLeast(0f)) * 17.5f * splitSep
+
+                        // Band weight curves: strongest contrast in sub/bass (65,150), low-mid (320), & vocal (950,2600,7200)
+                        val bassWeights = floatArrayOf(1.0f, 1.0f, 0.85f)
+                        for (i in 0..2) {
+                            val w = bassWeights[i]
+                            val gL = (bassBaseDb * (if (i == 0) 1f else 0.6f) + bassBoostL * w - bassCutL * w)
+                                .coerceIn(-18f, 6f)
+                            val gR = (bassBaseDb * (if (i == 0) 1f else 0.6f) + bassBoostR * w - bassCutR * w)
+                                .coerceIn(-18f, 6f)
+                            bL[i].gain = gL
+                            bR[i].gain = gR
+                            dp.setPreEqBandByChannelIndex(0, i, bL[i])
+                            dp.setPreEqBandByChannelIndex(1, i, bR[i])
+                        }
+
+                        val vocalWeights = floatArrayOf(0.88f, 1.0f, 0.92f)
+                        for (j in 0..2) {
+                            val idx = 3 + j
+                            val w = vocalWeights[j]
+                            val air = if (j == 2) airBaseDb else 0f
+                            val gL = (air + vocalBoostL * w - vocalCutL * w).coerceIn(-19f, 6f)
+                            val gR = (air + vocalBoostR * w - vocalCutR * w).coerceIn(-19f, 6f)
+                            bL[idx].gain = gL
+                            bR[idx].gain = gR
+                            dp.setPreEqBandByChannelIndex(0, idx, bL[idx])
+                            dp.setPreEqBandByChannelIndex(1, idx, bR[idx])
+                        }
+                    } else {
+                        // Classic full-mix 16D stereo pan fallback when Split-Band is turned off
+                        val panSwingDb = 18.0f * depth
+                        val distanceDropDb = ((1f - frontBackCos) * 0.5f) * 3.8f
+                        val gainLeftDb = (-panSin * panSwingDb - distanceDropDb).coerceIn(-24f, 2.5f)
+                        val gainRightDb = (panSin * panSwingDb - distanceDropDb).coerceIn(-24f, 2.5f)
+                        dp.setInputGainbyChannel(0, gainLeftDb)
+                        dp.setInputGainbyChannel(1, gainRightDb)
+                        if (bL != null && bR != null) {
+                            val bassDb = params.bassBoost * 2.2f
+                            for (idx in SPLIT_BAND_FREQS.indices) {
+                                val g = if (idx <= 1) bassDb else 0f
+                                bL[idx].gain = g
+                                bR[idx].gain = g
+                                dp.setPreEqBandByChannelIndex(0, idx, bL[idx])
+                                dp.setPreEqBandByChannelIndex(1, idx, bR[idx])
+                            }
+                        }
                     }
                 }
             }
@@ -336,7 +397,7 @@ private class SessionEffectRack(val sessionId: Int, var packageName: String) {
         virtualizer?.let { virt ->
             runCatching {
                 if (active && virt.strengthSupported && virt.hasControl()) {
-                    val modStrength = (params.spatialWidth * 680f + orbitWave * depth * 320f)
+                    val modStrength = (params.spatialWidth * 700f + orbitWave * depth * 300f)
                         .toInt().coerceIn(0, 1000).toShort()
                     virt.setStrength(modStrength)
                 }
@@ -362,9 +423,9 @@ private class SessionEffectRack(val sessionId: Int, var packageName: String) {
 
 /**
  * Coordinates Android's global audio output mix (session 0), dynamically discovered
- * third-party app audio sessions (both via broadcast intents and ADB `dumpsys audio`),
- * the smooth 16D orbital modulator loop (~40Hz), the real-time AudioPlaybackCapture
- * IRS engine (Android 10+), and the built-in AuditionSynthEngine.
+ * third-party app audio sessions, the smooth ~40Hz Split-Band 16D orbital modulator
+ * (Vocals one side, Bass & Low-Mid opposite side), the built-in Studio Reverb live
+ * capture engine, and the built-in AuditionSynthEngine.
  */
 object GlobalAudioEngine {
 
@@ -563,14 +624,15 @@ object GlobalAudioEngine {
         val totalAttachedCount = allRacks.sumOf { it.attachedNames().size }
         val zeroCount = zero?.attachedNames()?.size ?: 0
         val appCount = appSessionRacks.size
+        val modeNote = if (p.splitBandEnabled) "Vocal/Bass Split 16D" else "Classic 16D"
         val statusNote = when {
             captureEngine.isCapturing.value && p.engineEnabled ->
-                "True IRS Live Capture active (${p.space.label}) — clean single-stage DSP"
+                "Built-in Reverb Live (${p.space.label}) + $modeNote"
             !p.engineEnabled -> "Standby — Engine Paused"
             allRacks.isEmpty() -> "Waiting for audio session attachment"
             totalAttachedCount > 0 ->
-                "Live: $zeroCount Global DSP + $appCount app session(s)"
-            else -> "Use Live Capture (True IRS) or grant DUMP via ADB"
+                "$modeNote • $zeroCount Global + $appCount app session(s)"
+            else -> "Tap Enable Live Reverb or grant DUMP via ADB"
         }
 
         _runtime.value = EngineRuntimeSnapshot(
@@ -609,7 +671,6 @@ object GlobalAudioEngine {
                     }
                     _orbitAngleRad.value = rawAngle.toFloat()
 
-                    // Keep system 16D panning smoothly active in BOTH normal and wet-only True IRS modes
                     if (p.engineEnabled) {
                         applyOrbitAllRacks()
                     }

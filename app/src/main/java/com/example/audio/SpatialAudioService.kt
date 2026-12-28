@@ -117,7 +117,7 @@ class SpatialAudioService : Service() {
                         startScannerLoop()
                     } else {
                         promoteToMediaProjection = false
-                        GlobalAudioEngine.captureEngine.reportStatus("True IRS denied/unavailable — tap Enable IRS")
+                        GlobalAudioEngine.captureEngine.reportStatus("Live Reverb denied — tap Enable Reverb")
                     }
                 } else {
                     promoteToMediaProjection = false
@@ -262,12 +262,13 @@ class SpatialAudioService : Service() {
         )
 
         val title = when {
-            capturing && p.engineEnabled -> "Live 16D • True IRS Active"
+            capturing && p.engineEnabled -> "Live 16D • Built-In Reverb ON"
             p.engineEnabled -> getString(R.string.notification_title_active)
             else -> getString(R.string.notification_title_paused)
         }
         val decaySec = String.format(java.util.Locale.US, "%.1fs", p.decayTimeMs / 1000f)
-        val content = "${p.space.label} IRS • Decay $decaySec • Echo ${p.echoDelayMs.toInt()}ms • $activeSessions session(s)"
+        val splitLabel = if (p.splitBandEnabled) "Vocal/Bass Split" else "Classic 16D"
+        val content = "$splitLabel • ${p.space.label} $decaySec • $activeSessions session(s)"
 
         val toggleLabel = if (p.engineEnabled) {
             getString(R.string.notification_action_pause)

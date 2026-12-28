@@ -193,7 +193,7 @@ fun Hexa16DApp(viewModel: HexaViewModel) {
         }
     }
 
-    val launchTrueIrsFlow: () -> Unit = {
+    val launchLiveReverbFlow: () -> Unit = {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val hasRecordAudio = ContextCompat.checkSelfPermission(
                 context,
@@ -218,15 +218,7 @@ fun Hexa16DApp(viewModel: HexaViewModel) {
         viewModel.refreshDiagnostics()
         if (pendingStartIrsAfterNotif) {
             pendingStartIrsAfterNotif = false
-            launchTrueIrsFlow()
-        }
-    }
-
-    val irsDocumentLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri != null) {
-            viewModel.loadCustomIrsUri(uri)
+            launchLiveReverbFlow()
         }
     }
 
@@ -249,13 +241,11 @@ fun Hexa16DApp(viewModel: HexaViewModel) {
         viewModel.selectTab(NavTab.STAGE)
     }
 
-    val toggleEngineAndIrs: () -> Unit = {
+    val toggleEngineAndReverb: () -> Unit = {
         if (state.params.engineEnabled) {
-            // Stop BOTH Engine and True IRS together in one clean tap
             pendingStartIrsAfterNotif = false
             viewModel.setEngineEnabled(false)
         } else {
-            // Start Live 16D Engine AND chain True IRS permission prompts sequentially (never dropped!)
             val needNotif = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 !state.diagnostics.postNotificationsGranted
             val canCapture = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !state.isCaptureActive
@@ -263,7 +253,7 @@ fun Hexa16DApp(viewModel: HexaViewModel) {
             viewModel.setEngineEnabled(
                 enabled = true,
                 toastText = if (canCapture) {
-                    "Live 16D ON — allow audio prompt for True IRS"
+                    "Live 16D ON — allow audio prompt for Built-in Reverb"
                 } else {
                     "Live 16D Engine activated for all apps"
                 },
@@ -273,7 +263,7 @@ fun Hexa16DApp(viewModel: HexaViewModel) {
                 pendingStartIrsAfterNotif = canCapture
                 notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             } else if (canCapture) {
-                launchTrueIrsFlow()
+                launchLiveReverbFlow()
             }
         }
     }
@@ -283,14 +273,10 @@ fun Hexa16DApp(viewModel: HexaViewModel) {
             viewModel.stopLiveCapture()
         } else {
             if (!state.params.engineEnabled) {
-                viewModel.setEngineEnabled(true, toastText = "Live 16D + True IRS starting...")
+                viewModel.setEngineEnabled(true, toastText = "Live 16D + Reverb starting...")
             }
-            launchTrueIrsFlow()
+            launchLiveReverbFlow()
         }
-    }
-
-    val pickCustomIrs: () -> Unit = {
-        irsDocumentLauncher.launch(arrayOf("audio/wav", "audio/x-wav", "audio/*"))
     }
 
     val pickCustomWallpaper: () -> Unit = {
@@ -372,7 +358,7 @@ fun Hexa16DApp(viewModel: HexaViewModel) {
                         when (tab) {
                             NavTab.STAGE -> StageScreen(
                                 state = state,
-                                onToggleEngine = toggleEngineAndIrs,
+                                onToggleEngine = toggleEngineAndReverb,
                                 onToggleLiveCapture = toggleLiveCapture,
                                 onToggleAudition = viewModel::toggleAuditionSynth,
                                 onPickWallpaper = pickCustomWallpaper,
@@ -382,6 +368,12 @@ fun Hexa16DApp(viewModel: HexaViewModel) {
                                 },
                                 onToggleOrbit = { enabled ->
                                     viewModel.updateParams { it.copy(orbitEnabled = enabled) }
+                                },
+                                onToggleSplitBand = { enabled ->
+                                    viewModel.updateParams { it.copy(splitBandEnabled = enabled) }
+                                },
+                                onSplitSeparationChange = { v ->
+                                    viewModel.updateParams { it.copy(splitBandSeparation = v) }
                                 },
                                 onOrbitSpeedChange = { v ->
                                     viewModel.updateParams { it.copy(orbitSpeedHz = v) }
@@ -402,7 +394,8 @@ fun Hexa16DApp(viewModel: HexaViewModel) {
                                 state = state,
                                 onSelectFocus = viewModel::selectReverbFocus,
                                 onSelectSpace = viewModel::selectAcousticSpace,
-                                onImportCustomIrs = pickCustomIrs,
+                                onSelectReverbBackend = viewModel::selectReverbBackend,
+                                onToggleLiveCapture = toggleLiveCapture,
                                 onToggleAudition = viewModel::toggleAuditionSynth,
                                 onUpdateParams = viewModel::updateParams,
                                 onResetRoom = viewModel::resetRoomDefaults,

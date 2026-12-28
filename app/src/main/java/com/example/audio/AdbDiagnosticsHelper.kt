@@ -47,9 +47,9 @@ object AdbDiagnosticsHelper {
             ),
             PermissionStatusItem(
                 id = "record_audio",
-                title = "True IRS Audio Capture",
+                title = "Live Reverb Audio Capture",
                 permissionName = Manifest.permission.RECORD_AUDIO,
-                description = "Required by Android 10+ for real-time internal playback capture (True IRS).",
+                description = "Required by Android 10+ for built-in real-time Reverb & Echo overlay.",
                 isGranted = recordAudioGranted,
             ),
             PermissionStatusItem(
