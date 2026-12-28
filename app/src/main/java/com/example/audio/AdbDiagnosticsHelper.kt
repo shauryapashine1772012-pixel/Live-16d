@@ -23,6 +23,7 @@ object AdbDiagnosticsHelper {
         }
         val dumpGranted = hasPermission(context, Manifest.permission.DUMP)
         val secureSettingsGranted = hasPermission(context, Manifest.permission.WRITE_SECURE_SETTINGS)
+        val recordAudioGranted = hasPermission(context, Manifest.permission.RECORD_AUDIO)
         val pm = context.getSystemService(PowerManager::class.java)
         val ignoringBattery = pm?.isIgnoringBatteryOptimizations(pkg) ?: false
 
@@ -43,6 +44,13 @@ object AdbDiagnosticsHelper {
                 permissionName = Manifest.permission.MODIFY_AUDIO_SETTINGS,
                 description = "Required to attach reverb, virtualizer, and bass effects to audio output.",
                 isGranted = modifyAudio,
+            ),
+            PermissionStatusItem(
+                id = "record_audio",
+                title = "True IRS Audio Capture",
+                permissionName = Manifest.permission.RECORD_AUDIO,
+                description = "Required by Android 10+ for real-time internal playback capture (True IRS).",
+                isGranted = recordAudioGranted,
             ),
             PermissionStatusItem(
                 id = "notifications",

@@ -143,6 +143,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.example.audio.GlobalAudioEngine.configureNativeSampleRate(applicationContext)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -168,11 +169,7 @@ fun Hexa16DApp(viewModel: HexaViewModel) {
 
     val context = LocalContext.current
 
-    val notificationPermLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { _ ->
-        viewModel.refreshDiagnostics()
-    }
+    var pendingStartIrsAfterNotif by rememberSaveable { mutableStateOf(false) }
 
     val mediaProjectionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
@@ -189,8 +186,39 @@ fun Hexa16DApp(viewModel: HexaViewModel) {
         if (granted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val mpm = context.getSystemService<MediaProjectionManager>()
             if (mpm != null) {
-                mediaProjectionLauncher.launch(mpm.createScreenCaptureIntent())
+                runCatching {
+                    mediaProjectionLauncher.launch(mpm.createScreenCaptureIntent())
+                }
             }
+        }
+    }
+
+    val launchTrueIrsFlow: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val hasRecordAudio = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (hasRecordAudio) {
+                val mpm = context.getSystemService<MediaProjectionManager>()
+                if (mpm != null) {
+                    runCatching {
+                        mediaProjectionLauncher.launch(mpm.createScreenCaptureIntent())
+                    }
+                }
+            } else {
+                recordAudioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        }
+    }
+
+    val notificationPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { _ ->
+        viewModel.refreshDiagnostics()
+        if (pendingStartIrsAfterNotif) {
+            pendingStartIrsAfterNotif = false
+            launchTrueIrsFlow()
         }
     }
 
@@ -221,43 +249,30 @@ fun Hexa16DApp(viewModel: HexaViewModel) {
         viewModel.selectTab(NavTab.STAGE)
     }
 
-    val launchTrueIrsFlow: () -> Unit = {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val hasRecordAudio = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.RECORD_AUDIO,
-            ) == PackageManager.PERMISSION_GRANTED
-            if (hasRecordAudio) {
-                val mpm = context.getSystemService<MediaProjectionManager>()
-                if (mpm != null) {
-                    mediaProjectionLauncher.launch(mpm.createScreenCaptureIntent())
-                }
-            } else {
-                recordAudioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-            }
-        }
-    }
-
     val toggleEngineAndIrs: () -> Unit = {
         if (state.params.engineEnabled) {
             // Stop BOTH Engine and True IRS together in one clean tap
+            pendingStartIrsAfterNotif = false
             viewModel.setEngineEnabled(false)
         } else {
-            // Start Live 16D Engine AND True IRS Live Capture together!
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            // Start Live 16D Engine AND chain True IRS permission prompts sequentially (never dropped!)
+            val needNotif = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 !state.diagnostics.postNotificationsGranted
-            ) {
-                notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
+            val canCapture = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !state.isCaptureActive
+
             viewModel.setEngineEnabled(
                 enabled = true,
-                toastText = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    "Live 16D ON — allow screen audio for True IRS"
+                toastText = if (canCapture) {
+                    "Live 16D ON — allow audio prompt for True IRS"
                 } else {
                     "Live 16D Engine activated for all apps"
                 },
             )
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !state.isCaptureActive) {
+
+            if (needNotif) {
+                pendingStartIrsAfterNotif = canCapture
+                notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else if (canCapture) {
                 launchTrueIrsFlow()
             }
         }

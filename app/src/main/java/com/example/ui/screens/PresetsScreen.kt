@@ -130,13 +130,12 @@ fun PresetsScreen(
             }
         } else {
             item {
-                Surface(
+                com.example.ui.components.LiquidGlassSurface(
                     modifier = Modifier
                         .fillMaxWidth()
                         .widthIn(max = 640.dp),
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    cornerRadius = 22.dp,
+                    accentBorder = null,
                 ) {
                     Row(
                         modifier = Modifier.padding(16.dp),

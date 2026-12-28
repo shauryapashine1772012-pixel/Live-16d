@@ -60,6 +60,7 @@ class SpatialAudioService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        GlobalAudioEngine.configureNativeSampleRate(applicationContext)
         createNotificationChannel()
 
         val filter = IntentFilter().apply {
@@ -103,14 +104,23 @@ class SpatialAudioService : Service() {
                     resultCode == Activity.RESULT_OK && resultData != null
                 ) {
                     val mpm = getSystemService(MediaProjectionManager::class.java)
-                    val projection = runCatching { mpm?.getMediaProjection(resultCode, resultData) }.getOrNull()
+                    val projection = runCatching { mpm?.getMediaProjection(resultCode, resultData) }
+                        .onFailure { e ->
+                            GlobalAudioEngine.captureEngine.reportStatus("Projection error: ${e.javaClass.simpleName}")
+                        }
+                        .getOrNull()
                     if (projection != null) {
                         val updated = GlobalAudioEngine.params.value.copy(engineEnabled = true)
                         GlobalAudioEngine.updateParams(updated)
                         GlobalAudioEngine.setServiceRunning(true)
                         GlobalAudioEngine.captureEngine.startCapture(projection)
                         startScannerLoop()
+                    } else {
+                        promoteToMediaProjection = false
+                        GlobalAudioEngine.captureEngine.reportStatus("True IRS denied/unavailable — tap Enable IRS")
                     }
+                } else {
+                    promoteToMediaProjection = false
                 }
             }
             ACTION_STOP_CAPTURE -> {
@@ -151,7 +161,19 @@ class SpatialAudioService : Service() {
             } else {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
             }
-            startForeground(NOTIFICATION_ID, notification, type)
+            runCatching {
+                startForeground(NOTIFICATION_ID, notification, type)
+            }.onFailure {
+                runCatching {
+                    startForeground(
+                        NOTIFICATION_ID,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+                    )
+                }.onFailure {
+                    startForeground(NOTIFICATION_ID, notification)
+                }
+            }
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }

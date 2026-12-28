@@ -272,9 +272,11 @@ fun StageScreen(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = if (params.engineEnabled) "Stop 16D + IRS" else "Start 16D + IRS",
+                                    text = if (params.engineEnabled) "Stop All" else "Start 16D",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
                                 )
                             }
 
@@ -301,6 +303,8 @@ fun StageScreen(
                                     text = if (state.isAuditionPlaying) "Stop Test" else "Hear 16D",
                                     style = MaterialTheme.typography.titleSmall,
                                     color = if (state.isAuditionPlaying) WarmAmber else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    softWrap = false,
                                 )
                             }
                         }

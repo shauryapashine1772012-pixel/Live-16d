@@ -86,18 +86,36 @@ object AdbSessionScanner {
             }
         }
 
-        // Fallback: dumpsys media.audio_flinger (catches raw AudioTrack session IDs on some ROMs)
+        // Fallback: dumpsys media.audio_flinger (Android 11 prints: Type Id Active Client Session Port ...)
         if (discovered.isEmpty()) {
             val flingerOut = runShellCommand("dumpsys", "media.audio_flinger")
             if (flingerOut.isNotBlank()) {
+                val android11TrackRegex = Regex(
+                    """^\s*[A-Z0-9]*\s+\d+\s+(yes|no)\s+\d+\s+(\d+)\s+\d+""",
+                    RegexOption.IGNORE_CASE,
+                )
                 for (line in flingerOut.lines()) {
-                    if (line.contains("session", ignoreCase = true)) {
-                        val sid = sessionRegex.find(line)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: -1
-                        if (sid > 0) {
+                    val m11 = android11TrackRegex.find(line)
+                    if (m11 != null) {
+                        val isActive = m11.groupValues[1].equals("yes", ignoreCase = true)
+                        val sid = m11.groupValues[2].toIntOrNull() ?: -1
+                        if (sid > 1) {
                             discovered[sid] = DiscoveredAudioSession(
                                 sessionId = sid,
-                                packageName = "AudioFlinger Track",
-                                isActive = line.contains("active", ignoreCase = true) || line.contains("yes", ignoreCase = true),
+                                packageName = "Playing App Track",
+                                isActive = isActive,
+                            )
+                        }
+                    } else if (line.contains("session", ignoreCase = true)) {
+                        val sid = sessionRegex.find(line)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: -1
+                        if (sid > 1) {
+                            discovered.putIfAbsent(
+                                sid,
+                                DiscoveredAudioSession(
+                                    sessionId = sid,
+                                    packageName = "AudioFlinger Track",
+                                    isActive = line.contains("active", ignoreCase = true) || line.contains("yes", ignoreCase = true),
+                                ),
                             )
                         }
                     } else if (flingerTrackRegex.containsMatchIn(line)) {

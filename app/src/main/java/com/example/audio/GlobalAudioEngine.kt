@@ -1,5 +1,7 @@
 package com.example.audio
 
+import android.content.Context
+import android.media.AudioManager
 import android.media.audiofx.BassBoost
 import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.EnvironmentalReverb
@@ -54,11 +56,11 @@ private class SessionEffectRack(val sessionId: Int, var packageName: String) {
         attachNotes.clear()
         val attached = mutableListOf<String>()
 
-        // 1. DynamicsProcessing (API 28+) — TRUE Left/Right 16D orbital panner + Pre-EQ
+        // 1. DynamicsProcessing (API 28+) — TIME_RESOLUTION gives smoother, lower-latency 16D panning on Android 11
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             dynamics = runCatching {
                 val config = DynamicsProcessing.Config.Builder(
-                    DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+                    DynamicsProcessing.VARIANT_FAVOR_TIME_RESOLUTION,
                     2, // stereo channels: 0 = Left, 1 = Right
                     true, 5, // pre-EQ with 5 bands
                     false, 0, // MBC off for clean low-latency dynamics
@@ -80,7 +82,16 @@ private class SessionEffectRack(val sessionId: Int, var packageName: String) {
                         dp.setLimiterAllChannelsTo(limiter)
                     }
                     attached.add("16D Pan")
-                    attachNotes.add("DP:OK")
+                    attachNotes.add("DP:OK(T)")
+                }
+            }.recoverCatching {
+                val fallbackConfig = DynamicsProcessing.Config.Builder(
+                    DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+                    2, true, 5, false, 0, false, 0, true,
+                ).build()
+                DynamicsProcessing(EFFECT_PRIORITY, sessionId, fallbackConfig).also {
+                    attached.add("16D Pan")
+                    attachNotes.add("DP:OK(F)")
                 }
             }.onFailure { e ->
                 attachNotes.add("DP:${e.javaClass.simpleName}")
@@ -171,16 +182,16 @@ private class SessionEffectRack(val sessionId: Int, var packageName: String) {
                 runCatching {
                     dp.enabled = active
                     if (active) {
-                        val bassDb = params.bassBoost * 6.5f + params.roomLevel * 1.6f
-                        val midScoopDb = -params.stadiumMix * 2.5f
-                        val airDb = (params.hfDampingRatio - 0.7f) * 4.2f + params.stadiumMix * 2.6f
+                        val bassDb = params.bassBoost * 2.5f + params.roomLevel * 1.0f
+                        val midScoopDb = -params.stadiumMix * 2.0f
+                        val airDb = (params.hfDampingRatio - 0.7f) * 3.5f + params.stadiumMix * 2.2f
                         val bandFreqs = floatArrayOf(65f, 220f, 800f, 3200f, 10000f)
                         val bandGains = floatArrayOf(
-                            bassDb.coerceIn(-6f, 8f),
-                            (params.roomLevel * 3.0f - params.stadiumMix * 1.4f).coerceIn(-6f, 6f),
-                            midScoopDb.coerceIn(-6f, 6f),
-                            (airDb * 0.75f).coerceIn(-6f, 7f),
-                            airDb.coerceIn(-6f, 8f),
+                            bassDb.coerceIn(-4f, 4.5f),
+                            (params.roomLevel * 2.0f - params.stadiumMix * 1.2f).coerceIn(-4f, 4f),
+                            midScoopDb.coerceIn(-4f, 4f),
+                            (airDb * 0.75f).coerceIn(-4f, 5.5f),
+                            airDb.coerceIn(-4f, 6f),
                         )
                         val preEq = DynamicsProcessing.Eq(true, true, 5)
                         for (b in 0 until 5) {
@@ -204,16 +215,16 @@ private class SessionEffectRack(val sessionId: Int, var packageName: String) {
                 val maxMb = range[1].toInt()
                 val count = eq.numberOfBands.toInt()
                 if (active && count > 0) {
-                    val bassTarget = (params.bassBoost * 0.85f + params.roomLevel * 0.2f).coerceIn(0f, 1f)
-                    val airTarget = (params.stadiumMix * 0.55f + (params.hfDampingRatio / 2f) * 0.45f).coerceIn(0f, 1f)
+                    val bassTarget = (params.bassBoost * 0.38f + params.roomLevel * 0.14f).coerceIn(0f, 0.75f)
+                    val airTarget = (params.stadiumMix * 0.45f + (params.hfDampingRatio / 2f) * 0.35f).coerceIn(0f, 0.85f)
                     for (b in 0 until count) {
                         val pos = if (count > 1) b.toFloat() / (count - 1) else 0.5f
                         val gainNorm = when {
-                            pos < 0.25f -> bassTarget * 0.78f
-                            pos < 0.5f -> (params.roomLevel * 0.28f - params.stadiumMix * 0.22f)
-                            pos < 0.75f -> (params.echoMix * 0.22f)
-                            else -> airTarget * 0.70f
-                        }.coerceIn(-0.45f, 0.85f)
+                            pos < 0.25f -> bassTarget * 0.60f
+                            pos < 0.5f -> (params.roomLevel * 0.20f - params.stadiumMix * 0.18f)
+                            pos < 0.75f -> (params.echoMix * 0.18f)
+                            else -> airTarget * 0.62f
+                        }.coerceIn(-0.35f, 0.65f)
                         val mb = (gainNorm * maxMb).toInt().coerceIn(minMb, maxMb).toShort()
                         runCatching { eq.setBandLevel(b.toShort(), mb) }
                     }
@@ -278,6 +289,19 @@ private class SessionEffectRack(val sessionId: Int, var packageName: String) {
                 bb.enabled = active
             }
         }
+
+        // 6. Virtualizer mode & enable — set ONLY on parameter change (never inside 40Hz orbit loop!)
+        virtualizer?.let { virt ->
+            runCatching {
+                if (active) {
+                    runCatching { virt.forceVirtualizationMode(Virtualizer.VIRTUALIZATION_MODE_AUTO) }
+                    if (virt.strengthSupported) {
+                        virt.setStrength((params.spatialWidth * 850f).toInt().coerceIn(0, 1000).toShort())
+                    }
+                }
+                virt.enabled = active
+            }
+        }
     }
 
     /**
@@ -311,15 +335,11 @@ private class SessionEffectRack(val sessionId: Int, var packageName: String) {
 
         virtualizer?.let { virt ->
             runCatching {
-                if (active) {
-                    runCatching { virt.forceVirtualizationMode(Virtualizer.VIRTUALIZATION_MODE_AUTO) }
-                    if (virt.strengthSupported) {
-                        val modStrength = (params.spatialWidth * 680f + orbitWave * depth * 320f)
-                            .toInt().coerceIn(0, 1000).toShort()
-                        virt.setStrength(modStrength)
-                    }
+                if (active && virt.strengthSupported && virt.hasControl()) {
+                    val modStrength = (params.spatialWidth * 680f + orbitWave * depth * 320f)
+                        .toInt().coerceIn(0, 1000).toShort()
+                    virt.setStrength(modStrength)
                 }
-                virt.enabled = active
             }
         }
     }
@@ -366,6 +386,20 @@ object GlobalAudioEngine {
     private val appSessionRacks = ConcurrentHashMap<Int, SessionEffectRack>()
     @Volatile
     private var lastAdbScanStatus: String = "Waiting for service start"
+
+    @Volatile
+    var nativeSampleRate: Int = 48000
+        private set
+
+    fun configureNativeSampleRate(context: Context) {
+        val am = context.getSystemService(AudioManager::class.java)
+        val raw = am?.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull()
+        if (raw == 44100 || raw == 48000) {
+            nativeSampleRate = raw
+            captureEngine.preferredSampleRate = raw
+            auditionSynth.preferredSampleRate = raw
+        }
+    }
 
     val auditionSynth = AuditionSynthEngine(
         getParams = { _params.value },

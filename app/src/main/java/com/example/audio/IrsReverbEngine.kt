@@ -500,8 +500,8 @@ class IrsReverbProcessor(private val sampleRate: Int = 48000) {
             val outR: Float
             if (wetOnly) {
                 // Pure Wet IRS + Echo layer riding cleanly underneath the original playing app!
-                outL = softLimit(echoOutL * 0.72f + spreadL * reverbWet * 0.72f)
-                outR = softLimit(echoOutR * 0.72f + spreadR * reverbWet * 0.72f)
+                outL = softLimit(echoOutL * 0.86f + spreadL * reverbWet * 0.88f)
+                outR = softLimit(echoOutR * 0.86f + spreadR * reverbWet * 0.88f)
             } else {
                 // Full 16D + Bass + Echo + IRS mix (Hear 16D audition synth)
                 outL = softLimit(spL + echoOutL * 0.82f + spreadL * reverbWet * 0.88f)
