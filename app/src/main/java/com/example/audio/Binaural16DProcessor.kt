@@ -31,6 +31,8 @@ class Binaural16DProcessor(private val sampleRate: Int = 48_000) {
     @Volatile
     private var paused = false
 
+    private val lossless = LosslessEnhancer(sampleRate)
+    private val losslessOut = DoubleArray(2)
     private val reverb = LightweightReverb(sampleRate)
     private val reverbOut = DoubleArray(2)
 
@@ -150,16 +152,12 @@ class Binaural16DProcessor(private val sampleRate: Int = 48_000) {
         reverb.updateParams(newReverb)
     }
 
-    fun setPaused(isPaused: Boolean) {
-        paused = isPaused
+    fun updateLosslessParams(newLossless: LosslessParams) {
+        lossless.updateParams(newLossless)
     }
 
-    fun setManualPosition(azimuthDeg: Float, elevationDeg: Float) {
-        params = params.copy(
-            pattern = MotionPattern.MANUAL,
-            manualAzimuthDeg = azimuthDeg.coerceIn(-180f, 180f),
-            manualElevationDeg = elevationDeg.coerceIn(-45f, 60f),
-        )
+    fun setPaused(isPaused: Boolean) {
+        paused = isPaused
     }
 
     fun resetState() {
@@ -187,6 +185,7 @@ class Binaural16DProcessor(private val sampleRate: Int = 48_000) {
         dcY1L = 0.0
         dcX1R = 0.0
         dcY1R = 0.0
+        lossless.reset()
         reverb.reset()
         fadeGain = 0.0
         meterPeakL = 0f
@@ -221,11 +220,16 @@ class Binaural16DProcessor(private val sampleRate: Int = 48_000) {
             val rIdx = lIdx + 1
             if (rIdx >= pcm.size) break
 
-            val dryL = pcm[lIdx] / 32768.0
-            val dryR = pcm[rIdx] / 32768.0
+            val rawL = pcm[lIdx] / 32768.0
+            val rawR = pcm[rIdx] / 32768.0
 
-            // Advance orbital trajectory cleanly at audio rate
-            if (!paused && p.pattern != MotionPattern.MANUAL) {
+            // Lossless / Hi-Res clarity enhancer runs FIRST so 16D pinna & air cues pop crisply
+            lossless.processStereo(rawL, rawR, losslessOut)
+            val dryL = losslessOut[0]
+            val dryR = losslessOut[1]
+
+            // Advance continuous automatic 16D orbital trajectory cleanly at audio rate
+            if (!paused) {
                 phaseRad += dPhase
                 if (phaseRad >= 2.0 * PI) phaseRad -= 2.0 * PI
             }
@@ -416,12 +420,9 @@ class Binaural16DProcessor(private val sampleRate: Int = 48_000) {
             }
             MotionPattern.CROSS_WAVE -> {
                 // Wide ear-to-ear front-arc sweep
-                val az = sin(phi) * (PI * 0.58)
-                val el = cos(phi * 2.0) * elRangeRad * 0.30
+                val az = sin(phi) * (PI * 0.62)
+                val el = cos(phi * 2.0) * elRangeRad * 0.34
                 az to el
-            }
-            MotionPattern.MANUAL -> {
-                Math.toRadians(p.manualAzimuthDeg.toDouble()) to Math.toRadians(p.manualElevationDeg.toDouble())
             }
         }
     }
@@ -464,28 +465,29 @@ class Binaural16DProcessor(private val sampleRate: Int = 48_000) {
         shadowSideL.configure((1.0 - 0.65 * shadowAmount * sinAz).coerceIn(0.18, 1.82), w0, sampleRate.toDouble())
         shadowSideR.configure((1.0 + 0.65 * shadowAmount * sinAz).coerceIn(0.18, 1.82), w0, sampleRate.toDouble())
 
-        // Gentle broadband ILD gain tilt complementing head-shadow (keeps overall loudness stable)
-        val ildDb = 3.2 * shadowAmount * depth * sinAz
-        nearGainR = dbToLin(ildDb)
-        nearGainL = dbToLin(-ildDb)
-
-        // Pinna Front-vs-Back cue: front (+cos) boosts crisp 3.2 kHz presence; rear (-cos) carves 2.8 kHz notch
+        // Stronger yet velvety ILD gain tilt + subtle rear proximity dip for unmistakable 3D orbit
         val cosAz = cos(effAz)
-        val fbDb = (if (cosAz >= 0.0) cosAz * 2.6 else cosAz * 6.2) * depth
-        val fbFreq = if (cosAz >= 0.0) 3250.0 else 2750.0
-        val fbQ = if (cosAz >= 0.0) 1.0 else 1.55
+        val ildDb = 4.4 * shadowAmount * depth * sinAz
+        val rearProxDb = if (cosAz < 0.0) cosAz * 1.35 * depth else cosAz * 0.45 * depth
+        nearGainR = dbToLin(ildDb + rearProxDb)
+        nearGainL = dbToLin(-ildDb + rearProxDb)
+
+        // Pinna Front-vs-Back cue: front (+cos) boosts crisp 3.25 kHz presence; rear (-cos) carves deep 2.75 kHz notch
+        val fbDb = (if (cosAz >= 0.0) cosAz * 3.2 else cosAz * 7.8) * depth
+        val fbFreq = if (cosAz >= 0.0) 3250.0 else 2700.0
+        val fbQ = if (cosAz >= 0.0) 0.95 else 1.45
         pinnaFrontBackL.setPeaking(fbFreq, fbQ, fbDb, sampleRate.toDouble())
         pinnaFrontBackR.setPeaking(fbFreq, fbQ, fbDb, sampleRate.toDouble())
 
-        // Elevation cue: positive height adds crisp 7.8 kHz air shelf, negative softens slightly
+        // Elevation cue: positive height adds crisp 6.6 kHz air shelf for clear overhead sensation
         val sinEl = sin(effEl)
-        val elevDb = sinEl * 4.8 * depth
-        pinnaElevL.setHighShelf(6800.0, 0.72, elevDb, sampleRate.toDouble())
-        pinnaElevR.setHighShelf(6800.0, 0.72, elevDb, sampleRate.toDouble())
+        val elevDb = sinEl * 5.8 * depth
+        pinnaElevL.setHighShelf(6600.0, 0.72, elevDb, sampleRate.toDouble())
+        pinnaElevR.setHighShelf(6600.0, 0.72, elevDb, sampleRate.toDouble())
 
-        // Rear damping LP filter (18 kHz front -> ~5.6 kHz behind the neck)
-        val rearAmt = ((-cosAz).coerceAtLeast(0.0)) * depth * (0.55 + 0.45 * shadowAmount)
-        val rearCutoff = 18_500.0 - rearAmt * 12_500.0
+        // Rear damping LP filter (18.5 kHz front -> ~4.8 kHz behind the neck)
+        val rearAmt = ((-cosAz).coerceAtLeast(0.0)) * depth * (0.58 + 0.42 * shadowAmount)
+        val rearCutoff = 18_500.0 - rearAmt * 13_700.0
         rearLpL.setCutoff(rearCutoff, sampleRate.toDouble())
         rearLpR.setCutoff(rearCutoff, sampleRate.toDouble())
     }

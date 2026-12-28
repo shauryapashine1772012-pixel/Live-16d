@@ -2,8 +2,6 @@ package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,8 +17,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -34,7 +30,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -45,16 +40,13 @@ import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.StadiumViolet
 import com.example.ui.theme.WarmAmber
 import kotlin.math.PI
-import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
-import kotlin.math.sqrt
 
 /**
- * Interactive 3D/16D Holographic Soundstage Sphere.
- * Displays real-time binaural azimuth, elevation, ITD microsecond cue, L/R ear energy,
- * and allows dragging/tapping anywhere around the head to position sound manually.
+ * Pure visual (non-touch) 3D/16D Holographic Soundstage Sphere.
+ * Touch/drag is intentionally removed so scrolling never interrupts the 16D orbit.
  */
 @Composable
 fun BinauralStageCanvas(
@@ -64,12 +56,8 @@ fun BinauralStageCanvas(
     isPlaying: Boolean,
     depth: Float,
     elevationRange: Float,
-    onManualDrag: (azimuthDeg: Float, elevationDeg: Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val latestOnManualDrag by rememberUpdatedState(onManualDrag)
-    val latestElev by rememberUpdatedState(telemetry.elevationDeg)
-
     Column(
         modifier = modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -77,32 +65,7 @@ fun BinauralStageCanvas(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(1.12f)
-                .pointerInput(Unit) {
-                    detectTapGestures { offset ->
-                        val cx = size.width / 2f
-                        val cy = size.height / 2f
-                        val dx = offset.x - cx
-                        val dy = offset.y - cy
-                        val azDeg = Math.toDegrees(atan2(dx.toDouble(), (-dy).toDouble())).toFloat()
-                        val distNorm = (sqrt(dx * dx + dy * dy) / (minOf(size.width, size.height) * 0.42f)).coerceIn(0f, 1.2f)
-                        val elDeg = ((1f - distNorm.coerceAtMost(1f)) * 45f - 5f).coerceIn(-40f, 55f)
-                        latestOnManualDrag(azDeg, elDeg)
-                    }
-                }
-                .pointerInput(Unit) {
-                    detectDragGestures { change, _ ->
-                        change.consume()
-                        val cx = size.width / 2f
-                        val cy = size.height / 2f
-                        val dx = change.position.x - cx
-                        val dy = change.position.y - cy
-                        val azDeg = Math.toDegrees(atan2(dx.toDouble(), (-dy).toDouble())).toFloat()
-                        val distNorm = (sqrt(dx * dx + dy * dy) / (minOf(size.width, size.height) * 0.42f)).coerceIn(0f, 1.2f)
-                        val elDeg = ((1f - distNorm.coerceAtMost(1f)) * 42f).coerceIn(-35f, 55f)
-                        latestOnManualDrag(azDeg, if (distNorm < 0.25f) 50f else elDeg.coerceAtLeast(latestElev * 0.2f))
-                    }
-                }
+                .aspectRatio(1.16f)
                 .testTag("binaural_stage_canvas"),
             contentAlignment = Alignment.Center,
         ) {
@@ -113,7 +76,6 @@ fun BinauralStageCanvas(
                 val maxR = minOf(size.width, size.height) * 0.43f
                 val orbitR = maxR * (0.58f + 0.36f * depth.coerceIn(0.1f, 1f))
 
-                // Soft atmospheric core aura
                 val auraColor = if (enabled) {
                     if (isPlaying) ElectricCyan else StadiumViolet
                 } else {
@@ -122,8 +84,8 @@ fun BinauralStageCanvas(
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            auraColor.copy(alpha = if (isPlaying && enabled) 0.19f else 0.10f),
-                            StadiumViolet.copy(alpha = if (enabled) 0.08f else 0.03f),
+                            auraColor.copy(alpha = if (isPlaying && enabled) 0.22f else 0.11f),
+                            StadiumViolet.copy(alpha = if (enabled) 0.09f else 0.03f),
                             Color.Transparent,
                         ),
                         center = center,
@@ -133,7 +95,6 @@ fun BinauralStageCanvas(
                     center = center,
                 )
 
-                // Concentric distance rings
                 val ringDash = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 7.dp.toPx()), 0f)
                 for (scale in floatArrayOf(0.42f, 0.72f, 1.0f)) {
                     drawCircle(
@@ -147,7 +108,6 @@ fun BinauralStageCanvas(
                     )
                 }
 
-                // Crosshair axes (Front/Back, Left/Right)
                 drawLine(
                     color = Color.White.copy(alpha = 0.08f),
                     start = Offset(cx, cy - maxR),
@@ -161,7 +121,6 @@ fun BinauralStageCanvas(
                     strokeWidth = 0.9.dp.toPx(),
                 )
 
-                // Orbit path preview
                 drawOrbitPath(
                     center = center,
                     radius = orbitR,
@@ -170,7 +129,6 @@ fun BinauralStageCanvas(
                     active = enabled,
                 )
 
-                // Listener Head + Ear Level Glow Arcs
                 drawListenerHead(
                     center = center,
                     headRadius = maxR * 0.21f,
@@ -179,16 +137,13 @@ fun BinauralStageCanvas(
                     enabled = enabled,
                 )
 
-                // Active Sound Orb coordinates (0° = top/front, +90° = right ear, ±180° = behind/bottom)
                 val azRad = Math.toRadians(telemetry.azimuthDeg.toDouble())
                 val elNorm = (telemetry.elevationDeg / 50f).coerceIn(-1f, 1f)
-                // Elevation lifts orb subtly upward/inward like a 3D dome projection
                 val projectedR = orbitR * (1f - (elNorm.coerceAtLeast(0f) * 0.16f))
                 val orbX = cx + (sin(azRad) * projectedR).toFloat()
                 val orbY = cy - (cos(azRad) * projectedR).toFloat() - (elNorm * maxR * 0.10f)
                 val orbPos = Offset(orbX, orbY)
 
-                // Color encodes front / overhead / behind cues clearly
                 val frontMix = ((cos(azRad).toFloat() + 1f) * 0.5f).coerceIn(0f, 1f)
                 val baseOrbColor = if (!enabled) {
                     Color.White.copy(alpha = 0.5f)
@@ -197,10 +152,9 @@ fun BinauralStageCanvas(
                     lerp(fbColor, WarmAmber, (elNorm.coerceAtLeast(0f) * 0.72f))
                 }
 
-                // Connecting ray from head center to sound orb
                 drawLine(
                     brush = Brush.linearGradient(
-                        colors = listOf(baseOrbColor.copy(alpha = 0.08f), baseOrbColor.copy(alpha = 0.55f)),
+                        colors = listOf(baseOrbColor.copy(alpha = 0.08f), baseOrbColor.copy(alpha = 0.58f)),
                         start = center,
                         end = orbPos,
                     ),
@@ -210,14 +164,13 @@ fun BinauralStageCanvas(
                     cap = StrokeCap.Round,
                 )
 
-                // Orb outer glow scales slightly with front closeness & height
                 val orbScale = 1f + elNorm * 0.22f + (frontMix - 0.5f) * 0.18f
-                val glowRadius = 28.dp.toPx() * orbScale
+                val glowRadius = 29.dp.toPx() * orbScale
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            baseOrbColor.copy(alpha = if (enabled) 0.55f else 0.18f),
-                            baseOrbColor.copy(alpha = if (enabled) 0.16f else 0.04f),
+                            baseOrbColor.copy(alpha = if (enabled) 0.58f else 0.18f),
+                            baseOrbColor.copy(alpha = if (enabled) 0.18f else 0.04f),
                             Color.Transparent,
                         ),
                         center = orbPos,
@@ -227,7 +180,6 @@ fun BinauralStageCanvas(
                     center = orbPos,
                 )
 
-                // Orb specular rim & core
                 drawCircle(
                     color = baseOrbColor,
                     radius = 10.5.dp.toPx() * orbScale,
@@ -239,14 +191,13 @@ fun BinauralStageCanvas(
                     center = Offset(orbPos.x - 1.5.dp.toPx(), orbPos.y - 1.5.dp.toPx()),
                 )
                 drawCircle(
-                    color = Color.White.copy(alpha = 0.72f),
+                    color = Color.White.copy(alpha = 0.74f),
                     radius = 14.dp.toPx() * orbScale,
                     center = orbPos,
                     style = Stroke(width = 1.2.dp.toPx()),
                 )
             }
 
-            // Cardinal direction labels
             Text(
                 text = "FRONT",
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 1.2.sp),
@@ -283,7 +234,6 @@ fun BinauralStageCanvas(
 
         Spacer(modifier = Modifier.height(6.dp))
 
-        // Live Acoustic Physics Telemetry Strip
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -317,8 +267,6 @@ private fun DrawScope.drawOrbitPath(
     elevationRange: Float,
     active: Boolean,
 ) {
-    if (pattern == MotionPattern.MANUAL) return
-
     val path = Path()
     val steps = 96
     for (i in 0..steps) {
@@ -340,12 +288,8 @@ private fun DrawScope.drawOrbitPath(
                 elDeg = (sin(phi * 2.0) * elAmp * 0.72).toFloat()
             }
             MotionPattern.CROSS_WAVE -> {
-                azRad = sin(phi) * (PI * 0.58)
-                elDeg = (cos(phi * 2.0) * elAmp * 0.30).toFloat()
-            }
-            MotionPattern.MANUAL -> {
-                azRad = 0.0
-                elDeg = 0f
+                azRad = sin(phi) * (PI * 0.62)
+                elDeg = (cos(phi * 2.0) * elAmp * 0.34).toFloat()
             }
         }
         val elNorm = (elDeg / 50f).coerceIn(-1f, 1f)
@@ -359,10 +303,10 @@ private fun DrawScope.drawOrbitPath(
         path = path,
         brush = Brush.sweepGradient(
             colors = listOf(
-                ElectricCyan.copy(alpha = if (active) 0.52f else 0.18f),
-                WarmAmber.copy(alpha = if (active) 0.42f else 0.14f),
-                StadiumViolet.copy(alpha = if (active) 0.52f else 0.18f),
-                ElectricCyan.copy(alpha = if (active) 0.52f else 0.18f),
+                ElectricCyan.copy(alpha = if (active) 0.56f else 0.18f),
+                WarmAmber.copy(alpha = if (active) 0.44f else 0.14f),
+                StadiumViolet.copy(alpha = if (active) 0.56f else 0.18f),
+                ElectricCyan.copy(alpha = if (active) 0.56f else 0.18f),
             ),
             center = center,
         ),
@@ -377,7 +321,6 @@ private fun DrawScope.drawListenerHead(
     rightLevel: Float,
     enabled: Boolean,
 ) {
-    // Nose indicator pointing straight FRONT (top)
     val nosePath = Path().apply {
         moveTo(center.x - headRadius * 0.24f, center.y - headRadius * 0.88f)
         lineTo(center.x, center.y - headRadius * 1.24f)
@@ -389,7 +332,6 @@ private fun DrawScope.drawListenerHead(
         color = if (enabled) ElectricCyan.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.28f),
     )
 
-    // Stylized ears reacting to L/R binaural energy
     val earW = headRadius * 0.26f
     val earH = headRadius * 0.58f
     val leftGlow = (0.35f + leftLevel * 0.65f).coerceIn(0.25f, 1f)
@@ -408,7 +350,6 @@ private fun DrawScope.drawListenerHead(
         cornerRadius = CornerRadius(earW * 0.5f, earW * 0.5f),
     )
 
-    // Headphone band arc over the head
     drawArc(
         color = Color.White.copy(alpha = 0.48f),
         startAngle = 190f,
@@ -419,7 +360,6 @@ private fun DrawScope.drawListenerHead(
         style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round),
     )
 
-    // Frosted glass head sphere
     drawCircle(
         brush = Brush.radialGradient(
             colors = listOf(
@@ -440,7 +380,6 @@ private fun DrawScope.drawListenerHead(
         style = Stroke(width = 1.4.dp.toPx()),
     )
 
-    // Subtle ear energy rings
     if (leftLevel > 0.2f && enabled) {
         drawCircle(
             color = ElectricCyan.copy(alpha = (leftLevel * 0.45f).coerceAtMost(0.45f)),

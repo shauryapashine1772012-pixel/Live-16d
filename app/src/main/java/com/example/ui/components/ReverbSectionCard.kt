@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,6 +11,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BlurOn
@@ -37,8 +40,8 @@ import com.example.ui.theme.WarmAmber
 import kotlin.math.roundToInt
 
 /**
- * Compact, lightweight Real-Time Reverb card styled in Velvet Glass.
- * Controls the pure-DSP [com.example.audio.LightweightReverb] Freeverb engine.
+ * Upgraded compact Velvet Glass card for the lightweight stereo algorithmic reverb.
+ * Offers 8 studio spaces and 8 clean real-time sculpting controls.
  */
 @Composable
 fun ReverbSectionCard(
@@ -49,6 +52,10 @@ fun ReverbSectionCard(
     onSizeChange: (Float) -> Unit,
     onToneChange: (Float) -> Unit,
     onPreDelayChange: (Float) -> Unit,
+    onWidthChange: (Float) -> Unit,
+    onLowCutChange: (Float) -> Unit,
+    onDiffusionChange: (Float) -> Unit,
+    onModulationChange: (Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     StudioSectionCard(
@@ -58,7 +65,7 @@ fun ReverbSectionCard(
         StudioSectionHeader(
             icon = Icons.Rounded.BlurOn,
             title = "Real-Time Reverb",
-            subtitle = "Lightweight stereo engine • works on songs & live audio",
+            subtitle = "8 studio spaces • lightweight • background-ready",
             accentColor = EmeraldActive,
             trailing = {
                 Row(
@@ -87,8 +94,11 @@ fun ReverbSectionCard(
 
         Spacer(modifier = Modifier.height(12.dp))
 
+        // Scrollable 8-space preset bar
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             ReverbPreset.entries.forEach { preset ->
@@ -105,7 +115,6 @@ fun ReverbSectionCard(
                         if (selected) EmeraldActive else Color.White.copy(alpha = 0.16f),
                     ),
                     modifier = Modifier
-                        .weight(1f)
                         .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .clickable(
@@ -115,7 +124,10 @@ fun ReverbSectionCard(
                         )
                         .testTag("reverb_preset_${preset.name.lowercase()}"),
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    ) {
                         Text(
                             text = preset.label,
                             style = MaterialTheme.typography.labelLarge,
@@ -134,7 +146,7 @@ fun ReverbSectionCard(
             label = "Mix (Wet)",
             valueText = "${(reverb.mix * 100).roundToInt()}%",
             value = reverb.mix,
-            valueRange = 0f..0.80f,
+            valueRange = 0f..0.85f,
             onValueChange = onMixChange,
             accentColor = EmeraldActive,
             enabled = reverb.enabled,
@@ -155,7 +167,7 @@ fun ReverbSectionCard(
         Spacer(modifier = Modifier.height(6.dp))
 
         StudioSliderRow(
-            label = "Tone",
+            label = "Tone / Damping",
             valueText = when {
                 reverb.tone < 0.35f -> "Warm"
                 reverb.tone > 0.72f -> "Bright"
@@ -174,12 +186,60 @@ fun ReverbSectionCard(
             label = "Pre-Delay",
             valueText = "${reverb.preDelayMs.roundToInt()} ms",
             value = reverb.preDelayMs,
-            valueRange = 0f..50f,
+            valueRange = 0f..60f,
             onValueChange = onPreDelayChange,
             accentColor = StadiumViolet,
             enabled = reverb.enabled,
-            helperText = "Keeps vocals crisp before the reverb tail blooms",
             testTag = "slider_reverb_predelay",
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+
+        StudioSliderRow(
+            label = "Stereo Width",
+            valueText = "${(reverb.stereoWidth * 100).roundToInt()}%",
+            value = reverb.stereoWidth,
+            valueRange = 0f..1f,
+            onValueChange = onWidthChange,
+            accentColor = ElectricCyan,
+            enabled = reverb.enabled,
+            testTag = "slider_reverb_width",
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+
+        StudioSliderRow(
+            label = "Low Cut (Clean Bass)",
+            valueText = "${reverb.lowCutHz.roundToInt()} Hz",
+            value = reverb.lowCutHz,
+            valueRange = 60f..320f,
+            onValueChange = onLowCutChange,
+            accentColor = WarmAmber,
+            enabled = reverb.enabled,
+            testTag = "slider_reverb_lowcut",
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+
+        StudioSliderRow(
+            label = "Diffusion",
+            valueText = "${(reverb.diffusion * 100).roundToInt()}%",
+            value = reverb.diffusion,
+            valueRange = 0.15f..1f,
+            onValueChange = onDiffusionChange,
+            accentColor = EmeraldActive,
+            enabled = reverb.enabled,
+            testTag = "slider_reverb_diffusion",
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+
+        StudioSliderRow(
+            label = "Shimmer / Modulation",
+            valueText = "${(reverb.modulation * 100).roundToInt()}%",
+            value = reverb.modulation,
+            valueRange = 0f..1f,
+            onValueChange = onModulationChange,
+            accentColor = StadiumViolet,
+            enabled = reverb.enabled,
+            helperText = "Subtle alive chorus motion on long Hall, Cathedral & Dream tails",
+            testTag = "slider_reverb_mod",
         )
     }
 }

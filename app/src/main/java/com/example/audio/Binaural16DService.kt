@@ -1,5 +1,6 @@
 package com.example.audio
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
@@ -12,12 +13,14 @@ import android.content.pm.ServiceInfo
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import com.example.MainActivity
 import com.example.R
 
 /**
- * Clean foreground service holding Live 16D AudioPlaybackCapture session and media notification controls.
+ * Foreground service keeping BOTH Live App Capture AND Song/Test 16D playback running
+ * seamlessly in the background or when the screen is locked (with partial wake lock + notification controls).
  */
 class Binaural16DService : Service() {
 
@@ -26,14 +29,30 @@ class Binaural16DService : Service() {
         private const val NOTIFICATION_ID = 1601
 
         const val ACTION_START_CAPTURE = "com.example.action.START_CAPTURE_16D"
+        const val ACTION_START_MEDIA_BG = "com.example.action.START_MEDIA_BG_16D"
+        const val ACTION_UPDATE_MEDIA_BG = "com.example.action.UPDATE_MEDIA_BG_16D"
         const val ACTION_TOGGLE_PAUSE = "com.example.action.TOGGLE_PAUSE_16D"
         const val ACTION_STOP = "com.example.action.STOP_16D"
 
         const val EXTRA_RESULT_CODE = "extra_result_code"
         const val EXTRA_RESULT_DATA = "extra_result_data"
+        const val EXTRA_BG_LABEL = "extra_bg_label"
+        const val EXTRA_BG_PAUSED = "extra_bg_paused"
 
-        // Shared singleton processor & state callback hub for clean ViewModel binding
+        // Shared processor & player so switching apps or rotating screen never interrupts audio
         val sharedProcessor: Binaural16DProcessor = Binaural16DProcessor(48_000)
+
+        @Volatile
+        private var sharedPlayerInstance: Binaural16DAudioPlayer? = null
+
+        fun getSharedPlayer(context: Context): Binaural16DAudioPlayer {
+            return sharedPlayerInstance ?: synchronized(this) {
+                sharedPlayerInstance ?: Binaural16DAudioPlayer(
+                    context.applicationContext,
+                    sharedProcessor,
+                ).also { sharedPlayerInstance = it }
+            }
+        }
 
         @Volatile
         var captureActive: Boolean = false
@@ -44,13 +63,36 @@ class Binaural16DService : Service() {
             private set
 
         @Volatile
+        var mediaBgActive: Boolean = false
+            private set
+
+        @Volatile
         var statusCallback: ((running: Boolean, paused: Boolean, message: String?, drmSilent: Boolean) -> Unit)? = null
+
+        @Volatile
+        var mediaActionCallback: ((action: String) -> Unit)? = null
 
         fun startCaptureIntent(context: Context, resultCode: Int, data: Intent): Intent {
             return Intent(context, Binaural16DService::class.java).apply {
                 action = ACTION_START_CAPTURE
                 putExtra(EXTRA_RESULT_CODE, resultCode)
                 putExtra(EXTRA_RESULT_DATA, data)
+            }
+        }
+
+        fun startMediaBackgroundIntent(context: Context, label: String, isPaused: Boolean = false): Intent {
+            return Intent(context, Binaural16DService::class.java).apply {
+                action = ACTION_START_MEDIA_BG
+                putExtra(EXTRA_BG_LABEL, label)
+                putExtra(EXTRA_BG_PAUSED, isPaused)
+            }
+        }
+
+        fun updateMediaBackgroundIntent(context: Context, label: String, isPaused: Boolean): Intent {
+            return Intent(context, Binaural16DService::class.java).apply {
+                action = ACTION_UPDATE_MEDIA_BG
+                putExtra(EXTRA_BG_LABEL, label)
+                putExtra(EXTRA_BG_PAUSED, isPaused)
             }
         }
 
@@ -68,6 +110,9 @@ class Binaural16DService : Service() {
     }
 
     private var captureEngine: LiveCapture16DEngine? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var lastMediaLabel: String = "Playing in background"
+    private var lastMediaPaused: Boolean = false
 
     override fun onCreate() {
         super.onCreate()
@@ -96,11 +141,21 @@ class Binaural16DService : Service() {
                     return START_NOT_STICKY
                 }
 
-                startForegroundCompat(buildNotification(isPaused = false))
+                mediaBgActive = false
+                acquireWakeLock()
+                startForegroundCompat(
+                    buildNotification(
+                        title = getString(R.string.notif_title),
+                        text = "Live Apps 16D capture active in background",
+                        isPaused = false,
+                    ),
+                    isProjection = true,
+                )
 
                 val projectionManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                 val projection = projectionManager.getMediaProjection(resultCode, data)
                 if (projection == null) {
+                    releaseWakeLock()
                     notifyStatus(false, false, "Could not start media projection.", false)
                     stopSelf()
                     return START_NOT_STICKY
@@ -113,12 +168,48 @@ class Binaural16DService : Service() {
                         captureActive = running
                         if (!running) capturePaused = false
                         notifyStatus(running, capturePaused, message, drmSilent)
-                        if (!running) {
+                        if (!running && !mediaBgActive) {
+                            releaseWakeLock()
                             stopForeground(STOP_FOREGROUND_REMOVE)
                             stopSelf()
                         }
                     },
                 ).also { it.start(projection) }
+            }
+
+            ACTION_START_MEDIA_BG -> {
+                val label = intent.getStringExtra(EXTRA_BG_LABEL) ?: "Playing 16D audio"
+                val isPaused = intent.getBooleanExtra(EXTRA_BG_PAUSED, false)
+                lastMediaLabel = label
+                lastMediaPaused = isPaused
+                mediaBgActive = true
+                acquireWakeLock()
+                startForegroundCompat(
+                    buildNotification(
+                        title = getString(R.string.notif_title),
+                        text = if (isPaused) "Paused • $label" else label,
+                        isPaused = isPaused,
+                    ),
+                    isProjection = false,
+                )
+            }
+
+            ACTION_UPDATE_MEDIA_BG -> {
+                val label = intent.getStringExtra(EXTRA_BG_LABEL) ?: lastMediaLabel
+                val isPaused = intent.getBooleanExtra(EXTRA_BG_PAUSED, lastMediaPaused)
+                lastMediaLabel = label
+                lastMediaPaused = isPaused
+                if (mediaBgActive && !captureActive) {
+                    val nm = getSystemService(NotificationManager::class.java)
+                    nm?.notify(
+                        NOTIFICATION_ID,
+                        buildNotification(
+                            title = getString(R.string.notif_title),
+                            text = if (isPaused) "Paused • $label" else label,
+                            isPaused = isPaused,
+                        ),
+                    )
+                }
             }
 
             ACTION_TOGGLE_PAUSE -> {
@@ -128,16 +219,34 @@ class Binaural16DService : Service() {
                     engine.setPaused(nextPaused)
                     capturePaused = nextPaused
                     val nm = getSystemService(NotificationManager::class.java)
-                    nm?.notify(NOTIFICATION_ID, buildNotification(isPaused = nextPaused))
+                    nm?.notify(
+                        NOTIFICATION_ID,
+                        buildNotification(
+                            title = getString(R.string.notif_title),
+                            text = if (nextPaused) "Paused • tap Resume to continue" else "Live Apps 16D capture active",
+                            isPaused = nextPaused,
+                        ),
+                    )
                     notifyStatus(true, nextPaused, if (nextPaused) "Live 16D paused" else "Live 16D active", false)
+                } else if (mediaBgActive) {
+                    mediaActionCallback?.invoke(ACTION_TOGGLE_PAUSE)
                 }
             }
 
             ACTION_STOP -> {
-                stopCaptureAndExit()
+                if (captureActive) {
+                    stopCaptureAndExit()
+                } else {
+                    mediaActionCallback?.invoke(ACTION_STOP)
+                    sharedPlayerInstance?.stopAll()
+                    mediaBgActive = false
+                    releaseWakeLock()
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
             }
         }
-        return START_NOT_STICKY
+        return START_STICKY
     }
 
     override fun onDestroy() {
@@ -145,6 +254,8 @@ class Binaural16DService : Service() {
         captureEngine = null
         captureActive = false
         capturePaused = false
+        mediaBgActive = false
+        releaseWakeLock()
         notifyStatus(false, false, null, false)
         super.onDestroy()
     }
@@ -156,6 +267,8 @@ class Binaural16DService : Service() {
         captureEngine = null
         captureActive = false
         capturePaused = false
+        mediaBgActive = false
+        releaseWakeLock()
         notifyStatus(false, false, "Live 16D stopped", false)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -165,13 +278,31 @@ class Binaural16DService : Service() {
         statusCallback?.invoke(running, paused, message, drmSilent)
     }
 
-    private fun startForegroundCompat(notification: Notification) {
+    @SuppressLint("WakelockTimeout")
+    private fun acquireWakeLock() {
+        if (wakeLock?.isHeld == true) return
+        runCatching {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Live16D::AudioEngineLock").apply {
+                setReferenceCounted(false)
+                acquire(6 * 60 * 60 * 1000L) // up to 6 hours safe timeout
+            }
+        }
+    }
+
+    private fun releaseWakeLock() {
+        runCatching {
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+        }
+        wakeLock = null
+    }
+
+    private fun startForegroundCompat(notification: Notification, isProjection: Boolean) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-            } else {
+            val fgsType = if (isProjection) {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            } else {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
             }
             startForeground(NOTIFICATION_ID, notification, fgsType)
         } else {
@@ -193,7 +324,7 @@ class Binaural16DService : Service() {
         }
     }
 
-    private fun buildNotification(isPaused: Boolean): Notification {
+    private fun buildNotification(title: String, text: String, isPaused: Boolean): Notification {
         val openAppIntent = PendingIntent.getActivity(
             this,
             0,
@@ -225,8 +356,8 @@ class Binaural16DService : Service() {
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher_round)
-            .setContentTitle(getString(R.string.notif_title))
-            .setContentText(if (isPaused) "Paused • tap Resume to continue" else "Real-time HRTF spatial audio running")
+            .setContentTitle(title)
+            .setContentText(text)
             .setContentIntent(openAppIntent)
             .setOngoing(true)
             .setSilent(true)

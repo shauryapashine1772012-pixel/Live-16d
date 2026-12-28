@@ -70,6 +70,7 @@ import com.example.audio.MotionPattern
 import com.example.audio.ReverbPreset
 import com.example.ui.HexaUiState
 import com.example.ui.components.BinauralStageCanvas
+import com.example.ui.components.LosslessSectionCard
 import com.example.ui.components.ReverbSectionCard
 import com.example.ui.components.StatusPillBadge
 import com.example.ui.components.StudioSectionCard
@@ -88,7 +89,6 @@ fun HomeScreen(
     onSelectSource: (AudioSourceMode) -> Unit,
     onToggleMaster16D: () -> Unit,
     onSelectPattern: (MotionPattern) -> Unit,
-    onManualDrag: (Float, Float) -> Unit,
     onPickSong: () -> Unit,
     onToggleSongPlay: () -> Unit,
     onSeekSong: (Long) -> Unit,
@@ -110,6 +110,15 @@ fun HomeScreen(
     onReverbSizeChange: (Float) -> Unit,
     onReverbToneChange: (Float) -> Unit,
     onReverbPreDelayChange: (Float) -> Unit,
+    onReverbWidthChange: (Float) -> Unit,
+    onReverbLowCutChange: (Float) -> Unit,
+    onReverbDiffusionChange: (Float) -> Unit,
+    onReverbModulationChange: (Float) -> Unit,
+    onToggleLossless: () -> Unit,
+    onLosslessClarityChange: (Float) -> Unit,
+    onLosslessAirChange: (Float) -> Unit,
+    onLosslessBassChange: (Float) -> Unit,
+    onLosslessWidthChange: (Float) -> Unit,
     onResetDefaults: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -118,7 +127,8 @@ fun HomeScreen(
         (state.isCaptureActive && !state.isCapturePaused)
     val params = state.params
     val reverb = state.reverb
-    val anyEffectOn = params.enabled || reverb.enabled
+    val lossless = state.lossless
+    val anyEffectOn = params.enabled || reverb.enabled || lossless.enabled
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -288,7 +298,6 @@ fun HomeScreen(
                     isPlaying = isAnyPlaying,
                     depth = params.depth,
                     elevationRange = params.elevationRange,
-                    onManualDrag = onManualDrag,
                 )
 
                 Spacer(modifier = Modifier.height(14.dp))
@@ -341,7 +350,20 @@ fun HomeScreen(
             }
         }
 
-        // Lightweight Real-Time Reverb Card
+        // Lossless / Hi-Res Clarity Enhancer Card
+        item {
+            LosslessSectionCard(
+                lossless = lossless,
+                onToggle = onToggleLossless,
+                onClarityChange = onLosslessClarityChange,
+                onAirChange = onLosslessAirChange,
+                onBassChange = onLosslessBassChange,
+                onWidthChange = onLosslessWidthChange,
+                modifier = Modifier.widthIn(max = 640.dp),
+            )
+        }
+
+        // Expanded Lightweight Real-Time Reverb Card
         item {
             ReverbSectionCard(
                 reverb = reverb,
@@ -351,6 +373,10 @@ fun HomeScreen(
                 onSizeChange = onReverbSizeChange,
                 onToneChange = onReverbToneChange,
                 onPreDelayChange = onReverbPreDelayChange,
+                onWidthChange = onReverbWidthChange,
+                onLowCutChange = onReverbLowCutChange,
+                onDiffusionChange = onReverbDiffusionChange,
+                onModulationChange = onReverbModulationChange,
                 modifier = Modifier.widthIn(max = 640.dp),
             )
         }
@@ -399,8 +425,8 @@ fun HomeScreen(
                     valueRange = 0.03f..0.35f,
                     onValueChange = onSpeedChange,
                     accentColor = ElectricCyan,
-                    enabled = params.enabled && params.pattern != MotionPattern.MANUAL,
-                    helperText = "Smooth speed around your head (default ~9s loop)",
+                    enabled = params.enabled,
+                    helperText = "Smooth speed around your head (default ~8s loop)",
                     testTag = "slider_speed",
                 )
                 Spacer(modifier = Modifier.height(8.dp))

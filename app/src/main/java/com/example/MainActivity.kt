@@ -314,7 +314,6 @@ fun CleanLiquidApp(viewModel: HexaViewModel) {
                                             onSelectSource = viewModel::selectSourceMode,
                                             onToggleMaster16D = viewModel::toggleMaster16D,
                                             onSelectPattern = viewModel::selectPattern,
-                                            onManualDrag = viewModel::updateManualPosition,
                                             onPickSong = { songPickerLauncher.launch(arrayOf("audio/*")) },
                                             onToggleSongPlay = viewModel::toggleSongPlayPause,
                                             onSeekSong = viewModel::seekSongTo,
@@ -336,6 +335,15 @@ fun CleanLiquidApp(viewModel: HexaViewModel) {
                                             onReverbSizeChange = viewModel::updateReverbSize,
                                             onReverbToneChange = viewModel::updateReverbTone,
                                             onReverbPreDelayChange = viewModel::updateReverbPreDelay,
+                                            onReverbWidthChange = viewModel::updateReverbWidth,
+                                            onReverbLowCutChange = viewModel::updateReverbLowCut,
+                                            onReverbDiffusionChange = viewModel::updateReverbDiffusion,
+                                            onReverbModulationChange = viewModel::updateReverbModulation,
+                                            onToggleLossless = viewModel::toggleLossless,
+                                            onLosslessClarityChange = viewModel::updateLosslessClarity,
+                                            onLosslessAirChange = viewModel::updateLosslessAir,
+                                            onLosslessBassChange = viewModel::updateLosslessBass,
+                                            onLosslessWidthChange = viewModel::updateLosslessWidth,
                                             onResetDefaults = viewModel::resetAudioDefaults,
                                         )
                                         NavTab.THEME -> ThemeScreen(

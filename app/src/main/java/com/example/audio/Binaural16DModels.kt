@@ -25,35 +25,28 @@ enum class MotionPattern(
         shortLabel = "Wave",
         description = "Hypnotic ear-to-ear sweep across the front arc",
     ),
-    MANUAL(
-        label = "Manual",
-        shortLabel = "Manual",
-        description = "Drag the glowing orb to lock any 3D angle and height",
-    ),
 }
 
 enum class AudioSourceMode(
     val label: String,
     val badge: String,
 ) {
+    LIVE_CAPTURE(label = "Live Apps", badge = "LIVE 16D"),
     SONG_FILE(label = "My Song", badge = "PURE 16D"),
     TEST_AUDIO(label = "Test 16D", badge = "INSTANT"),
-    LIVE_CAPTURE(label = "Live Apps", badge = "CAPTURE"),
 }
 
 data class Binaural16DParams(
     val enabled: Boolean = true,
     val pattern: MotionPattern = MotionPattern.ORBIT_360,
-    val speedHz: Float = 0.11f,         // ~9.1s full 360° cycle (classic smooth 16D tempo)
-    val depth: Float = 0.92f,           // 0..1 spatial distance/intensity
-    val headShadow: Float = 0.85f,      // 0..1 frequency-dependent ILD strength
-    val externalization: Float = 0.36f, // 0..1 subtle micro early-reflections (non-muddy)
-    val elevationRange: Float = 0.55f,  // 0..1 vertical height cue swing
-    val bassWarmth: Float = 0.45f,      // 0..1 keeps low-end full and grounded
-    val stereoWidth: Float = 0.80f,     // 0..1 preserves stereo image while orbiting
-    val manualAzimuthDeg: Float = 45f,  // -180..180
-    val manualElevationDeg: Float = 15f,// -45..60
-    val outputGain: Float = 1.0f,       // 0.5..1.35 clean makeup gain
+    val speedHz: Float = 0.12f,         // ~8.3s crisp hypnotic 16D orbit
+    val depth: Float = 0.96f,           // 0..1 spatial distance/intensity
+    val headShadow: Float = 0.90f,      // 0..1 frequency-dependent ILD strength
+    val externalization: Float = 0.42f, // 0..1 subtle micro early-reflections (non-muddy)
+    val elevationRange: Float = 0.65f,  // 0..1 vertical height cue swing
+    val bassWarmth: Float = 0.48f,      // 0..1 keeps low-end full and grounded
+    val stereoWidth: Float = 0.86f,     // 0..1 preserves stereo image while orbiting
+    val outputGain: Float = 1.06f,      // clean makeup gain
 )
 
 data class BinauralTelemetry(
@@ -83,18 +76,70 @@ enum class ReverbPreset(
     val mix: Float,
     val tone: Float,
     val preDelayMs: Float,
+    val stereoWidth: Float,
+    val lowCutHz: Float,
+    val diffusion: Float,
+    val modulation: Float,
 ) {
-    ROOM(label = "Room", roomSize = 0.34f, mix = 0.24f, tone = 0.62f, preDelayMs = 12f),
-    PLATE(label = "Plate", roomSize = 0.56f, mix = 0.32f, tone = 0.78f, preDelayMs = 16f),
-    HALL(label = "Hall", roomSize = 0.74f, mix = 0.38f, tone = 0.55f, preDelayMs = 26f),
-    DREAM(label = "Dream", roomSize = 0.90f, mix = 0.48f, tone = 0.42f, preDelayMs = 34f),
+    ROOM(
+        label = "Room",
+        roomSize = 0.34f, mix = 0.24f, tone = 0.62f, preDelayMs = 10f,
+        stereoWidth = 0.72f, lowCutHz = 140f, diffusion = 0.65f, modulation = 0.12f,
+    ),
+    STUDIO(
+        label = "Studio",
+        roomSize = 0.44f, mix = 0.28f, tone = 0.68f, preDelayMs = 18f,
+        stereoWidth = 0.84f, lowCutHz = 180f, diffusion = 0.78f, modulation = 0.18f,
+    ),
+    PLATE(
+        label = "Plate",
+        roomSize = 0.58f, mix = 0.34f, tone = 0.80f, preDelayMs = 14f,
+        stereoWidth = 0.92f, lowCutHz = 200f, diffusion = 0.92f, modulation = 0.26f,
+    ),
+    HALL(
+        label = "Hall",
+        roomSize = 0.74f, mix = 0.38f, tone = 0.56f, preDelayMs = 26f,
+        stereoWidth = 0.95f, lowCutHz = 155f, diffusion = 0.82f, modulation = 0.32f,
+    ),
+    CONCERT(
+        label = "Concert",
+        roomSize = 0.82f, mix = 0.42f, tone = 0.60f, preDelayMs = 32f,
+        stereoWidth = 1.0f, lowCutHz = 170f, diffusion = 0.88f, modulation = 0.38f,
+    ),
+    STADIUM(
+        label = "Stadium",
+        roomSize = 0.89f, mix = 0.45f, tone = 0.50f, preDelayMs = 42f,
+        stereoWidth = 1.0f, lowCutHz = 190f, diffusion = 0.70f, modulation = 0.42f,
+    ),
+    CATHEDRAL(
+        label = "Cathedral",
+        roomSize = 0.94f, mix = 0.48f, tone = 0.46f, preDelayMs = 38f,
+        stereoWidth = 1.0f, lowCutHz = 135f, diffusion = 0.95f, modulation = 0.52f,
+    ),
+    DREAM(
+        label = "Dream",
+        roomSize = 0.96f, mix = 0.52f, tone = 0.42f, preDelayMs = 34f,
+        stereoWidth = 1.0f, lowCutHz = 160f, diffusion = 1.0f, modulation = 0.74f,
+    ),
 }
 
 data class ReverbParams(
     val enabled: Boolean = false,
     val preset: ReverbPreset = ReverbPreset.HALL,
-    val mix: Float = 0.32f,          // 0..0.80 wet amount
-    val roomSize: Float = 0.68f,     // 0..1 tail decay & space
-    val tone: Float = 0.58f,         // 0 (warm dark) .. 1 (bright airy)
-    val preDelayMs: Float = 20f,     // 0..50 ms clarity gap
+    val mix: Float = 0.34f,           // 0..0.85 wet amount
+    val roomSize: Float = 0.72f,      // 0..1 tail decay & space
+    val tone: Float = 0.56f,          // 0 (warm dark) .. 1 (bright airy)
+    val preDelayMs: Float = 24f,      // 0..60 ms clarity gap
+    val stereoWidth: Float = 0.92f,   // 0..1 mono-tight to lush wide
+    val lowCutHz: Float = 160f,       // 60..320 Hz clean bass cut
+    val diffusion: Float = 0.82f,     // 0.15..1.0 reflection smoothness
+    val modulation: Float = 0.30f,    // 0..1 gentle alive shimmer/chorus drift
+)
+
+data class LosslessParams(
+    val enabled: Boolean = false,
+    val clarity: Float = 0.60f,       // 0..1 de-mud + vocal presence separation
+    val airSparkle: Float = 0.55f,    // 0..1 silky harmonic high-frequency restoration
+    val bassTightness: Float = 0.50f, // 0..1 sub-rumble cleanup + punchy low warmth
+    val wideDetail: Float = 0.45f,    // 0..1 phase-safe hi-res stereo imaging
 )

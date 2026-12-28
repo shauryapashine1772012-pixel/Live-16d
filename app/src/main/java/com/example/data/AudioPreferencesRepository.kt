@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.audio.Binaural16DParams
+import com.example.audio.LosslessParams
 import com.example.audio.MotionPattern
 import com.example.audio.ReverbParams
 import com.example.audio.ReverbPreset
@@ -23,6 +24,7 @@ data class StoredAppState(
     val wallpaperDim: Float = 0.48f,
     val binauralParams: Binaural16DParams = Binaural16DParams(),
     val reverbParams: ReverbParams = ReverbParams(),
+    val losslessParams: LosslessParams = LosslessParams(),
 )
 
 class AudioPreferencesRepository(private val context: Context) {
@@ -48,6 +50,16 @@ class AudioPreferencesRepository(private val context: Context) {
         val REVERB_SIZE = floatPreferencesKey("reverb_room_size")
         val REVERB_TONE = floatPreferencesKey("reverb_tone")
         val REVERB_PREDELAY = floatPreferencesKey("reverb_predelay_ms")
+        val REVERB_WIDTH = floatPreferencesKey("reverb_stereo_width")
+        val REVERB_LOWCUT = floatPreferencesKey("reverb_low_cut_hz")
+        val REVERB_DIFFUSION = floatPreferencesKey("reverb_diffusion")
+        val REVERB_MOD = floatPreferencesKey("reverb_modulation")
+
+        val LOSSLESS_ENABLED = booleanPreferencesKey("lossless_enabled")
+        val LOSSLESS_CLARITY = floatPreferencesKey("lossless_clarity")
+        val LOSSLESS_AIR = floatPreferencesKey("lossless_air")
+        val LOSSLESS_BASS = floatPreferencesKey("lossless_bass")
+        val LOSSLESS_WIDTH = floatPreferencesKey("lossless_width")
     }
 
     val stateFlow: Flow<StoredAppState> = context.hexaDataStore.data.map { prefs ->
@@ -65,22 +77,33 @@ class AudioPreferencesRepository(private val context: Context) {
             binauralParams = Binaural16DParams(
                 enabled = prefs[Keys.BINAURAL_ENABLED] ?: true,
                 pattern = pattern,
-                speedHz = prefs[Keys.BINAURAL_SPEED] ?: 0.11f,
-                depth = prefs[Keys.BINAURAL_DEPTH] ?: 0.92f,
-                headShadow = prefs[Keys.BINAURAL_HEAD_SHADOW] ?: 0.85f,
-                externalization = prefs[Keys.BINAURAL_EXT] ?: 0.36f,
-                elevationRange = prefs[Keys.BINAURAL_ELEV] ?: 0.55f,
-                bassWarmth = prefs[Keys.BINAURAL_BASS] ?: 0.45f,
-                stereoWidth = prefs[Keys.BINAURAL_WIDTH] ?: 0.80f,
-                outputGain = prefs[Keys.BINAURAL_GAIN] ?: 1.0f,
+                speedHz = prefs[Keys.BINAURAL_SPEED] ?: 0.12f,
+                depth = prefs[Keys.BINAURAL_DEPTH] ?: 0.96f,
+                headShadow = prefs[Keys.BINAURAL_HEAD_SHADOW] ?: 0.90f,
+                externalization = prefs[Keys.BINAURAL_EXT] ?: 0.42f,
+                elevationRange = prefs[Keys.BINAURAL_ELEV] ?: 0.65f,
+                bassWarmth = prefs[Keys.BINAURAL_BASS] ?: 0.48f,
+                stereoWidth = prefs[Keys.BINAURAL_WIDTH] ?: 0.86f,
+                outputGain = prefs[Keys.BINAURAL_GAIN] ?: 1.06f,
             ),
             reverbParams = ReverbParams(
                 enabled = prefs[Keys.REVERB_ENABLED] ?: false,
                 preset = reverbPreset,
-                mix = prefs[Keys.REVERB_MIX] ?: 0.32f,
-                roomSize = prefs[Keys.REVERB_SIZE] ?: 0.68f,
-                tone = prefs[Keys.REVERB_TONE] ?: 0.58f,
-                preDelayMs = prefs[Keys.REVERB_PREDELAY] ?: 20f,
+                mix = prefs[Keys.REVERB_MIX] ?: 0.34f,
+                roomSize = prefs[Keys.REVERB_SIZE] ?: 0.72f,
+                tone = prefs[Keys.REVERB_TONE] ?: 0.56f,
+                preDelayMs = prefs[Keys.REVERB_PREDELAY] ?: 24f,
+                stereoWidth = prefs[Keys.REVERB_WIDTH] ?: 0.92f,
+                lowCutHz = prefs[Keys.REVERB_LOWCUT] ?: 160f,
+                diffusion = prefs[Keys.REVERB_DIFFUSION] ?: 0.82f,
+                modulation = prefs[Keys.REVERB_MOD] ?: 0.30f,
+            ),
+            losslessParams = LosslessParams(
+                enabled = prefs[Keys.LOSSLESS_ENABLED] ?: false,
+                clarity = prefs[Keys.LOSSLESS_CLARITY] ?: 0.60f,
+                airSparkle = prefs[Keys.LOSSLESS_AIR] ?: 0.55f,
+                bassTightness = prefs[Keys.LOSSLESS_BASS] ?: 0.50f,
+                wideDetail = prefs[Keys.LOSSLESS_WIDTH] ?: 0.45f,
             ),
         )
     }
@@ -118,6 +141,20 @@ class AudioPreferencesRepository(private val context: Context) {
             prefs[Keys.REVERB_SIZE] = params.roomSize
             prefs[Keys.REVERB_TONE] = params.tone
             prefs[Keys.REVERB_PREDELAY] = params.preDelayMs
+            prefs[Keys.REVERB_WIDTH] = params.stereoWidth
+            prefs[Keys.REVERB_LOWCUT] = params.lowCutHz
+            prefs[Keys.REVERB_DIFFUSION] = params.diffusion
+            prefs[Keys.REVERB_MOD] = params.modulation
+        }
+    }
+
+    suspend fun saveLosslessParams(params: LosslessParams) {
+        context.hexaDataStore.edit { prefs ->
+            prefs[Keys.LOSSLESS_ENABLED] = params.enabled
+            prefs[Keys.LOSSLESS_CLARITY] = params.clarity
+            prefs[Keys.LOSSLESS_AIR] = params.airSparkle
+            prefs[Keys.LOSSLESS_BASS] = params.bassTightness
+            prefs[Keys.LOSSLESS_WIDTH] = params.wideDetail
         }
     }
 }
