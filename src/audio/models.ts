@@ -80,7 +80,7 @@ export const DEFAULT_BINAURAL_PARAMS: Binaural16DParams = {
   speedHz: 0.12,
   depth: 0.96,
   headShadow: 0.90,
-  externalization: 0.18,
+  externalization: 0.0,
   elevationRange: 0.65,
   bassWarmth: 0.48,
   stereoWidth: 0.86,

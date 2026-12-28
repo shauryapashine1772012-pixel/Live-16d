@@ -9,7 +9,7 @@ import {
   type ReverbParams,
 } from '../audio/models';
 
-const STORAGE_KEY = 'live_16d_preferences_v2';
+const STORAGE_KEY = 'live_16d_preferences_v3';
 
 export interface StoredAppState {
   customWallpaperUrl: string;

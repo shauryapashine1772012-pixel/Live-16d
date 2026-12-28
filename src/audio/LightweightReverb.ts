@@ -35,8 +35,8 @@ class AllPassFilter {
 
   process(input: number, coeff: number): number {
     const bufOut = this.buffer[this.idx];
-    const out = bufOut - input;
-    this.buffer[this.idx] = input + bufOut * coeff;
+    const out = -coeff * input + bufOut;
+    this.buffer[this.idx] = input + coeff * out;
     this.idx++;
     if (this.idx >= this.buffer.length) this.idx = 0;
     return out;
@@ -84,22 +84,23 @@ export class LightweightReverb {
   private hpCoeff: number;
 
   private smoothWet = 0.0;
-  private smoothFeedback = 0.72;
+  private smoothFeedback = 0.68;
   private smoothDamp = 0.35;
   private smoothWidth = 0.92;
   private smoothDiffusion = 0.52;
-  private smoothModDepth = 0.30;
+  private smoothModDepth = 0.22;
   private readonly smoothCoeff: number;
 
   private targetWet = 0.0;
-  private targetFeedback = 0.72;
+  private targetFeedback = 0.68;
   private targetDamp = 0.35;
   private targetWidth = 0.92;
   private targetDiffusion = 0.52;
-  private targetModDepth = 0.30;
+  private targetModDepth = 0.22;
   private targetLowCutHz = 160.0;
   private preDelaySamples: number;
   private ctrlCounter = 0;
+  private buffersDirty = false;
 
   constructor(sampleRate = 48_000) {
     this.sampleRate = sampleRate;
@@ -147,20 +148,20 @@ export class LightweightReverb {
       return;
     }
     this.targetWet = clamp(params.mix, 0.0, 0.85);
-    this.targetFeedback = 0.54 + clamp(params.roomSize, 0.0, 1.0) * 0.39;
-    this.targetDamp = 0.74 - clamp(params.tone, 0.0, 1.0) * 0.60;
+    this.targetFeedback = 0.48 + clamp(params.roomSize, 0.0, 1.0) * 0.36;
+    this.targetDamp = 0.76 - clamp(params.tone, 0.0, 1.0) * 0.56;
     this.targetWidth = clamp(params.stereoWidth, 0.0, 1.0);
-    this.targetDiffusion = 0.18 + clamp(params.diffusion, 0.0, 1.0) * 0.44;
+    this.targetDiffusion = 0.22 + clamp(params.diffusion, 0.0, 1.0) * 0.48;
     this.targetModDepth = clamp(params.modulation, 0.0, 1.0);
     this.targetLowCutHz = clamp(params.lowCutHz, 60.0, 340.0);
     this.preDelaySamples = clamp(
-      Math.floor(this.sampleRate * (clamp(params.preDelayMs, 0.0, 62.0) / 1000.0)),
+      Math.floor(this.sampleRate * (clamp(params.preDelayMs, 0.0, 48.0) / 1000.0)),
       1,
       this.maxPreDelay - 2,
     );
   }
 
-  reset(): void {
+  private clearBuffers(): void {
     for (const c of this.combL) c.reset();
     for (const c of this.combR) c.reset();
     for (const a of this.allPassL) a.reset();
@@ -175,7 +176,19 @@ export class LightweightReverb {
     this.hpY1L = 0.0;
     this.hpX1R = 0.0;
     this.hpY1R = 0.0;
+    this.buffersDirty = false;
+  }
+
+  reset(): void {
+    this.clearBuffers();
     this.smoothWet = 0.0;
+    this.smoothFeedback = this.targetFeedback;
+    this.smoothDamp = this.targetDamp;
+    this.smoothWidth = this.targetWidth;
+    this.smoothDiffusion = this.targetDiffusion;
+    this.smoothModDepth = this.targetModDepth;
+    this.modPhase = 0.0;
+    this.ctrlCounter = 0;
   }
 
   processStereo(inL: number, inR: number, outPair: Float64Array): void {
@@ -187,10 +200,14 @@ export class LightweightReverb {
     this.smoothModDepth += (this.targetModDepth - this.smoothModDepth) * this.smoothCoeff;
 
     if (this.smoothWet < 0.0005 && this.targetWet < 0.0005) {
+      if (this.buffersDirty) {
+        this.clearBuffers();
+      }
       outPair[0] = inL;
       outPair[1] = inR;
       return;
     }
+    this.buffersDirty = true;
 
     if (this.ctrlCounter <= 0) {
       this.ctrlCounter = 64;
@@ -206,8 +223,8 @@ export class LightweightReverb {
     this.hpX1R = inR;
     this.hpY1R = hpR;
 
-    const sendL = (hpL * 0.78 + hpR * 0.22) * 0.26;
-    const sendR = (hpR * 0.78 + hpL * 0.22) * 0.26;
+    const sendL = (hpL * 0.78 + hpR * 0.22) * 0.42;
+    const sendR = (hpR * 0.78 + hpL * 0.22) * 0.42;
 
     this.preDelayBufL[this.preWriteIdx] = sendL;
     this.preDelayBufR[this.preWriteIdx] = sendR;
@@ -230,33 +247,38 @@ export class LightweightReverb {
       wetL += this.combL[i].process(delayedL, fb, damp);
       wetR += this.combR[i].process(delayedR, fb, damp);
     }
+    // Normalize 4 parallel comb filters so wet tail never spikes 4x over dry audio
+    wetL *= 0.25;
+    wetR *= 0.25;
 
     wetL = this.allPassL[1].process(this.allPassL[0].process(wetL, diffCoeff), diffCoeff);
     wetR = this.allPassR[1].process(this.allPassR[0].process(wetR, diffCoeff), diffCoeff);
 
+    // Pure single-tap gentle chorus modulation on tail (never self-mixed into a second echo)
     this.modBufL[this.modWriteIdx] = wetL;
     this.modBufR[this.modWriteIdx] = wetR;
     this.modPhase += this.modPhaseInc;
     if (this.modPhase >= 2.0 * Math.PI) this.modPhase -= 2.0 * Math.PI;
 
-    const depthSamples = this.smoothModDepth * (this.sampleRate * 0.0028);
+    const depthSamples = this.smoothModDepth * (this.sampleRate * 0.0009);
     if (depthSamples > 0.25) {
       const lfo = Math.sin(this.modPhase);
-      const delayL = clamp(this.sampleRate * 0.006 + lfo * depthSamples, 2.0, this.modBufSize - 4);
-      const delayR = clamp(this.sampleRate * 0.006 - lfo * depthSamples, 2.0, this.modBufSize - 4);
-      wetL = wetL * 0.55 + this.readLinear(this.modBufL, this.modWriteIdx, delayL) * 0.45;
-      wetR = wetR * 0.55 + this.readLinear(this.modBufR, this.modWriteIdx, delayR) * 0.45;
+      const baseTap = this.sampleRate * 0.0018;
+      const delayL = clamp(baseTap + lfo * depthSamples, 2.0, this.modBufSize - 4);
+      const delayR = clamp(baseTap - lfo * depthSamples, 2.0, this.modBufSize - 4);
+      wetL = this.readLinear(this.modBufL, this.modWriteIdx, delayL);
+      wetR = this.readLinear(this.modBufR, this.modWriteIdx, delayR);
     }
     this.modWriteIdx++;
     if (this.modWriteIdx >= this.modBufSize) this.modWriteIdx = 0;
 
     const midW = (wetL + wetR) * 0.5;
-    const sideW = (wetL - wetR) * 0.5 * (0.2 + this.smoothWidth * 1.15);
+    const sideW = (wetL - wetR) * 0.5 * (0.2 + this.smoothWidth * 1.0);
     const spreadL = midW + sideW;
     const spreadR = midW - sideW;
 
-    const dryGain = 1.0 - this.smoothWet * 0.26;
-    const wetGain = this.smoothWet * 0.94;
+    const dryGain = 1.0 - this.smoothWet * 0.22;
+    const wetGain = this.smoothWet * 0.62;
     outPair[0] = inL * dryGain + spreadL * wetGain;
     outPair[1] = inR * dryGain + spreadR * wetGain;
   }

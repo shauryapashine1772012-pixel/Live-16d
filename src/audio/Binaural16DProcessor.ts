@@ -361,7 +361,7 @@ export class Binaural16DProcessor {
     const targetFade = this.paused ? 0.0 : 1.0;
     const depth = clamp(p.depth, 0.0, 1.0);
     const shadowAmount = clamp(p.headShadow, 0.0, 1.0);
-    const extMix = clamp(p.externalization, 0.0, 1.0) * 0.10;
+    const extMix = clamp(p.externalization, 0.0, 1.0) * 0.06;
     const bassAnchor = clamp(p.bassWarmth, 0.0, 1.0);
     const stereoW = clamp(p.stereoWidth, 0.0, 1.0);
     const makeup = clamp(p.outputGain, 0.4, 1.45);
@@ -457,29 +457,32 @@ export class Binaural16DProcessor {
       let wetL = earL + bassMixL;
       let wetR = earR + bassMixR;
 
-      this.reflBufL[this.reflWriteIdx] = wetL * 0.72 + wetR * 0.28;
-      this.reflBufR[this.reflWriteIdx] = wetR * 0.72 + wetL * 0.28;
-
-      const rawReflL =
-        this.reflBufR[(this.reflWriteIdx - this.tap1L) & this.reflMask] * 0.42 +
-        this.reflBufL[(this.reflWriteIdx - this.tap2L) & this.reflMask] * 0.28 +
-        this.reflBufR[(this.reflWriteIdx - this.tap3L) & this.reflMask] * 0.19 +
-        this.reflBufL[(this.reflWriteIdx - this.tap4L) & this.reflMask] * 0.11;
-
-      const rawReflR =
-        this.reflBufL[(this.reflWriteIdx - this.tap1R) & this.reflMask] * 0.42 +
-        this.reflBufR[(this.reflWriteIdx - this.tap2R) & this.reflMask] * 0.28 +
-        this.reflBufL[(this.reflWriteIdx - this.tap3R) & this.reflMask] * 0.19 +
-        this.reflBufR[(this.reflWriteIdx - this.tap4R) & this.reflMask] * 0.11;
-
-      this.reflWriteIdx = (this.reflWriteIdx + 1) & this.reflMask;
-
-      this.reflLpL += this.reflLpCoeff * (rawReflL - this.reflLpL);
-      this.reflLpR += this.reflLpCoeff * (rawReflR - this.reflLpR);
-
       if (extMix > 0.001) {
+        this.reflBufL[this.reflWriteIdx] = wetL * 0.72 + wetR * 0.28;
+        this.reflBufR[this.reflWriteIdx] = wetR * 0.72 + wetL * 0.28;
+
+        const rawReflL =
+          this.reflBufR[(this.reflWriteIdx - this.tap1L) & this.reflMask] * 0.42 +
+          this.reflBufL[(this.reflWriteIdx - this.tap2L) & this.reflMask] * 0.28 +
+          this.reflBufR[(this.reflWriteIdx - this.tap3L) & this.reflMask] * 0.19 +
+          this.reflBufL[(this.reflWriteIdx - this.tap4L) & this.reflMask] * 0.11;
+
+        const rawReflR =
+          this.reflBufL[(this.reflWriteIdx - this.tap1R) & this.reflMask] * 0.42 +
+          this.reflBufR[(this.reflWriteIdx - this.tap2R) & this.reflMask] * 0.28 +
+          this.reflBufL[(this.reflWriteIdx - this.tap3R) & this.reflMask] * 0.19 +
+          this.reflBufR[(this.reflWriteIdx - this.tap4R) & this.reflMask] * 0.11;
+
+        this.reflWriteIdx = (this.reflWriteIdx + 1) & this.reflMask;
+
+        this.reflLpL += this.reflLpCoeff * (rawReflL - this.reflLpL);
+        this.reflLpR += this.reflLpCoeff * (rawReflR - this.reflLpR);
+
         wetL += this.reflLpL * extMix;
         wetR += this.reflLpR * extMix;
+      } else {
+        this.reflLpL = 0.0;
+        this.reflLpR = 0.0;
       }
 
       const cleanL = wetL - this.dcX1L + this.dcCoeff * this.dcY1L;
@@ -549,7 +552,7 @@ export class Binaural16DProcessor {
     elevationRad: number,
     depth: number,
     shadowAmount: number,
-    stereoWidth: number,
+    _stereoWidth: number,
   ): void {
     const effAz = azimuthRad * (0.28 + 0.72 * depth);
     const effEl = elevationRad * (0.35 + 0.65 * depth);
@@ -559,11 +562,9 @@ export class Binaural16DProcessor {
     this.currentItdSamplesL = clamp(this.baseDelay + halfItd, 4.0, this.delayCapacity - 8.0);
     this.currentItdSamplesR = clamp(this.baseDelay - halfItd, 4.0, this.delayCapacity - 8.0);
 
-    const sideSpread = 0.08 * stereoWidth;
-    const sideItdL = this.computeItdSec(wrapAngleRad(effAz - sideSpread)) * this.sampleRate * 0.5;
-    const sideItdR = this.computeItdSec(wrapAngleRad(effAz + sideSpread)) * this.sampleRate * 0.5;
-    this.currentItdSamplesSideL = clamp(this.baseDelay + sideItdL, 4.0, this.delayCapacity - 8.0);
-    this.currentItdSamplesSideR = clamp(this.baseDelay - sideItdR, 4.0, this.delayCapacity - 8.0);
+    // Lock side ITD exactly to mid ITD so stereo vocals/instruments never split or chorus-double
+    this.currentItdSamplesSideL = this.currentItdSamplesL;
+    this.currentItdSamplesSideR = this.currentItdSamplesR;
 
     const sinAz = Math.sin(effAz);
     const alphaRight = 1.0 + 0.94 * shadowAmount * sinAz;
@@ -611,10 +612,12 @@ export class Binaural16DProcessor {
   private readHermite(buf: Float32Array, writePos: number, delaySamples: number): number {
     const intDelay = Math.floor(delaySamples);
     const frac = delaySamples - intDelay;
-    const idx0 = (writePos - intDelay - 1) & this.delayMask;
+    // Order samples from newer (idx0) to older (idx3) so frac in [0,1) interpolates
+    // smoothly forward in delay from y1 (intDelay) toward y2 (intDelay + 1)
+    const idx0 = (writePos - intDelay + 1) & this.delayMask;
     const idx1 = (writePos - intDelay) & this.delayMask;
-    const idx2 = (writePos - intDelay + 1) & this.delayMask;
-    const idx3 = (writePos - intDelay + 2) & this.delayMask;
+    const idx2 = (writePos - intDelay - 1) & this.delayMask;
+    const idx3 = (writePos - intDelay - 2) & this.delayMask;
 
     const y0 = buf[idx0];
     const y1 = buf[idx1];

@@ -73,6 +73,7 @@ export class Binaural16DEngine {
   private scratchInR = new Float32Array(512);
   private mediaElConnected = false;
   private disposed = false;
+  private songLoadId = 0;
 
   private callbacks: EngineCallbacks;
 
@@ -344,12 +345,18 @@ export class Binaural16DEngine {
       errorMessage: null,
     });
 
+    const loadId = ++this.songLoadId;
     this.audioEl
       .play()
       .then(() => {
+        if (this.disposed || loadId !== this.songLoadId) {
+          this.audioEl?.pause();
+          return;
+        }
         this.emitSongState({ isPlaying: true, isLoading: false, errorMessage: null });
       })
       .catch((err: unknown) => {
+        if (this.disposed || loadId !== this.songLoadId) return;
         const msg = err instanceof Error ? err.message : 'Playback blocked. Tap Play 16D.';
         this.emitSongState({ isPlaying: false, isLoading: false, errorMessage: msg });
       });
@@ -367,12 +374,23 @@ export class Binaural16DEngine {
     }
 
     if (this.audioEl.paused) {
+      const loadId = ++this.songLoadId;
       this.processor.setPaused(false);
       this.audioEl
         .play()
-        .then(() => this.emitSongState({ isPlaying: true, errorMessage: null }))
-        .catch(() => this.emitSongState({ isPlaying: false }));
+        .then(() => {
+          if (this.disposed || loadId !== this.songLoadId) {
+            this.audioEl?.pause();
+            return;
+          }
+          this.emitSongState({ isPlaying: true, errorMessage: null });
+        })
+        .catch(() => {
+          if (this.disposed || loadId !== this.songLoadId) return;
+          this.emitSongState({ isPlaying: false });
+        });
     } else {
+      this.songLoadId++;
       this.audioEl.pause();
       this.processor.setPaused(true);
       this.emitSongState({ isPlaying: false });
@@ -395,6 +413,7 @@ export class Binaural16DEngine {
   }
 
   stopSongPlayback(): void {
+    this.songLoadId++;
     if (this.audioEl && !this.audioEl.paused) {
       this.audioEl.pause();
     }
@@ -477,6 +496,11 @@ export class Binaural16DEngine {
       };
       const stream = await navigator.mediaDevices.getDisplayMedia(constraints);
 
+      if (this.disposed) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+
       const audioTracks = stream.getAudioTracks();
       if (audioTracks.length === 0) {
         stream.getTracks().forEach((t) => t.stop());
@@ -488,6 +512,13 @@ export class Binaural16DEngine {
         );
         return;
       }
+
+      const videoSettings = stream.getVideoTracks()[0]?.getSettings() as
+        | (MediaTrackSettings & { displaySurface?: string })
+        | undefined;
+      const surface = videoSettings?.displaySurface;
+      const needsMuteWarning =
+        surface === 'browser' || surface === 'window' || surface === 'monitor';
 
       const ctx = this.ensureAudioContext();
       this.captureStream = stream;
@@ -506,8 +537,16 @@ export class Binaural16DEngine {
         });
       });
 
-      this.callbacks.onCaptureStateChange(true, false, 'Live 16D capture active', false);
+      this.callbacks.onCaptureStateChange(
+        true,
+        false,
+        needsMuteWarning
+          ? 'Live 16D active · Mute the shared tab/app to stop double audio'
+          : 'Live 16D capture active',
+        false,
+      );
     } catch {
+      if (this.disposed) return;
       this.callbacks.onCaptureStateChange(
         false,
         false,
