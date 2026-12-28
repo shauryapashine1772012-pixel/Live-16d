@@ -5,7 +5,65 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+
+@Immutable
+data class LiquidGlassTokens(
+    val fillTop: Color = GlassFillTop,
+    val fillMid: Color = GlassFillMid,
+    val fillBottom: Color = GlassFillBottom,
+    val rimBright: Color = GlassRimBright,
+    val rimSoft: Color = GlassRimSoft,
+    val rimShadow: Color = GlassRimShadow,
+    val highlightArc: Color = GlassHighlightArc,
+    val dockBackground: Color = GlassDockBg,
+    val auroraCyan: Color = ElectricCyan,
+    val auroraViolet: Color = StadiumViolet,
+    val auroraAmber: Color = WarmAmber,
+    val auroraEmerald: Color = EmeraldActive,
+) {
+    fun surfaceBrush(accent: Color? = null): Brush = Brush.linearGradient(
+        colors = if (accent != null) {
+            listOf(
+                accent.copy(alpha = 0.20f),
+                fillTop.copy(alpha = 0.14f),
+                fillMid,
+                fillBottom,
+            )
+        } else {
+            listOf(
+                fillTop,
+                fillMid,
+                fillBottom,
+            )
+        }
+    )
+
+    fun rimBrush(accent: Color? = null): Brush = Brush.linearGradient(
+        colors = if (accent != null) {
+            listOf(
+                Color.White.copy(alpha = 0.62f),
+                accent.copy(alpha = 0.62f),
+                Color.White.copy(alpha = 0.16f),
+                accent.copy(alpha = 0.38f),
+            )
+        } else {
+            listOf(
+                rimBright,
+                rimSoft,
+                rimShadow,
+                rimSoft.copy(alpha = 0.28f),
+            )
+        }
+    )
+}
+
+val LocalLiquidGlass = staticCompositionLocalOf { LiquidGlassTokens() }
 
 private val HexaDarkColorScheme = darkColorScheme(
     primary = ElectricCyan,
@@ -40,21 +98,23 @@ private val HexaDarkColorScheme = darkColorScheme(
 )
 
 private val HexaShapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(18.dp),
-    large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(32.dp),
+    extraSmall = RoundedCornerShape(10.dp),
+    small = RoundedCornerShape(14.dp),
+    medium = RoundedCornerShape(22.dp),
+    large = RoundedCornerShape(28.dp),
+    extraLarge = RoundedCornerShape(36.dp),
 )
 
 @Composable
 fun Hexa16DTheme(
     content: @Composable () -> Unit,
 ) {
-    MaterialTheme(
-        colorScheme = HexaDarkColorScheme,
-        typography = AppTypography,
-        shapes = HexaShapes,
-        content = content,
-    )
+    CompositionLocalProvider(LocalLiquidGlass provides LiquidGlassTokens()) {
+        MaterialTheme(
+            colorScheme = HexaDarkColorScheme,
+            typography = AppTypography,
+            shapes = HexaShapes,
+            content = content,
+        )
+    }
 }

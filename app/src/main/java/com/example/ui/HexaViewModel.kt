@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -14,12 +15,13 @@ import com.example.audio.AdbDiagnosticsHelper
 import com.example.audio.AudioDspParams
 import com.example.audio.AudioPreset
 import com.example.audio.BuiltInPresets
+import com.example.audio.CustomIrsStore
 import com.example.audio.GlobalAudioEngine
-import com.example.audio.OrbitMode
 import com.example.audio.ReverbFocusTab
 import com.example.audio.SpatialAudioService
 import com.example.audio.SystemDiagnostics
 import com.example.data.AudioPreferencesRepository
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,6 +29,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 enum class NavTab {
@@ -40,13 +43,17 @@ data class HexaUiState(
     val selectedTab: NavTab = NavTab.STAGE,
     val reverbFocusTab: ReverbFocusTab = ReverbFocusTab.STADIUM,
     val params: AudioDspParams = GlobalAudioEngine.params.value,
-    val activePresetId: String = "preset_mega_stadium",
+    val activePresetId: String = "preset_16d_concert",
     val customPresets: List<AudioPreset> = emptyList(),
     val autoStartOnBoot: Boolean = false,
     val keepAliveEnabled: Boolean = true,
     val orbitAngleRad: Float = 0.6f,
     val isAuditionPlaying: Boolean = false,
     val auditionLevel: Float = 0f,
+    val isCaptureActive: Boolean = false,
+    val captureStatus: String = "Off — using system DSP rack",
+    val captureLevel: Float = 0f,
+    val captureSupported: Boolean = GlobalAudioEngine.captureEngine.isSupported,
     val diagnostics: SystemDiagnostics = SystemDiagnostics(),
     val toastMessage: String? = null,
     val isInitialized: Boolean = false,
@@ -114,6 +121,25 @@ class HexaViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(auditionLevel = lvl) }
             }
         }
+
+        viewModelScope.launch {
+            GlobalAudioEngine.captureEngine.isCapturing.collect { active ->
+                _uiState.update { it.copy(isCaptureActive = active) }
+                refreshDiagnostics()
+            }
+        }
+
+        viewModelScope.launch {
+            GlobalAudioEngine.captureEngine.captureStatus.collect { status ->
+                _uiState.update { it.copy(captureStatus = status) }
+            }
+        }
+
+        viewModelScope.launch {
+            GlobalAudioEngine.captureEngine.captureLevel.collect { lvl ->
+                _uiState.update { it.copy(captureLevel = lvl) }
+            }
+        }
     }
 
     fun selectTab(tab: NavTab) {
@@ -160,10 +186,53 @@ class HexaViewModel(application: Application) : AndroidViewModel(application) {
         GlobalAudioEngine.auditionSynth.toggle()
     }
 
+    fun startLiveCapture(resultCode: Int, data: Intent) {
+        val ctx = getApplication<Application>()
+        SpatialAudioService.startCapture(ctx, resultCode, data)
+        showToast("True IRS Live Capture started")
+    }
+
+    fun stopLiveCapture() {
+        val ctx = getApplication<Application>()
+        SpatialAudioService.stopCapture(ctx)
+        showToast("Live Capture stopped")
+    }
+
+    fun loadCustomIrsUri(uri: Uri) {
+        val ctx = getApplication<Application>()
+        viewModelScope.launch {
+            val displayName = withContext(Dispatchers.IO) {
+                runCatching {
+                    ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                        ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+                }.getOrNull() ?: "Custom IRS.wav"
+            }
+            val result = withContext(Dispatchers.IO) {
+                CustomIrsStore.loadFromUri(ctx, uri, displayName)
+            }
+            result.onSuccess { loadedName ->
+                val updated = _uiState.value.params
+                    .withSpaceDefaults(AcousticSpace.CUSTOM_IRS)
+                    .copy(customIrsName = loadedName)
+                applyParams(updated, presetId = "custom_irs")
+                _uiState.update { it.copy(reverbFocusTab = ReverbFocusTab.STADIUM) }
+                showToast("Loaded IRS: $loadedName")
+            }.onFailure { err ->
+                showToast(err.message ?: "Could not load .wav IRS file")
+            }
+        }
+    }
+
     fun selectAcousticSpace(space: AcousticSpace) {
         val updated = _uiState.value.params.withSpaceDefaults(space)
         applyParams(updated, presetId = "custom_live")
-        if (space == AcousticSpace.STADIUM || space == AcousticSpace.CATHEDRAL || space == AcousticSpace.HALL) {
+        if (space in setOf(
+                AcousticSpace.HALL,
+                AcousticSpace.STADIUM,
+                AcousticSpace.CATHEDRAL,
+                AcousticSpace.CUSTOM_IRS,
+            )
+        ) {
             _uiState.update { it.copy(reverbFocusTab = ReverbFocusTab.STADIUM) }
         } else {
             _uiState.update { it.copy(reverbFocusTab = ReverbFocusTab.ROOM) }
@@ -173,11 +242,6 @@ class HexaViewModel(application: Application) : AndroidViewModel(application) {
     fun updateParams(transform: (AudioDspParams) -> AudioDspParams) {
         val updated = transform(_uiState.value.params)
         applyParams(updated, presetId = "custom_live")
-    }
-
-    fun setManualOrbitAngle(angleDeg: Float) {
-        val normalized = ((angleDeg % 360f) + 360f) % 360f
-        updateParams { it.copy(orbitMode = OrbitMode.MANUAL, manualAngleDeg = normalized, orbitEnabled = true) }
     }
 
     fun applyPreset(preset: AudioPreset) {

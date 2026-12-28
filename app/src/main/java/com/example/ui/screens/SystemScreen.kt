@@ -75,7 +75,7 @@ fun SystemScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 28.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -177,9 +177,9 @@ fun SystemScreen(
                 Spacer(modifier = Modifier.height(10.dp))
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    shape = RoundedCornerShape(14.dp),
+                    color = androidx.compose.ui.graphics.Color(0x6614071A),
+                    border = BorderStroke(1.dp, androidx.compose.ui.graphics.Color.White.copy(alpha = 0.16f)),
                 ) {
                     Column(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -425,9 +425,21 @@ private fun CapabilityChip(
     val color = if (available) EmeraldActive else MaterialTheme.colorScheme.onSurfaceVariant
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(10.dp),
-        color = color.copy(alpha = if (available) 0.14f else 0.08f),
-        border = BorderStroke(1.dp, color.copy(alpha = if (available) 0.45f else 0.2f)),
+        shape = RoundedCornerShape(14.dp),
+        color = color.copy(alpha = if (available) 0.16f else 0.08f),
+        border = BorderStroke(
+            1.dp,
+            if (available) {
+                androidx.compose.ui.graphics.Brush.linearGradient(
+                    listOf(
+                        androidx.compose.ui.graphics.Color.White.copy(alpha = 0.42f),
+                        color.copy(alpha = 0.48f),
+                    )
+                )
+            } else {
+                androidx.compose.ui.graphics.SolidColor(androidx.compose.ui.graphics.Color.White.copy(alpha = 0.14f))
+            },
+        ),
     ) {
         Column(
             modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
@@ -525,9 +537,9 @@ private fun AdbCommandCard(
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shape = RoundedCornerShape(18.dp),
+        color = androidx.compose.ui.graphics.Color(0x5E16071C),
+        border = BorderStroke(1.dp, androidx.compose.ui.graphics.Color.White.copy(alpha = 0.16f)),
     ) {
         Column(
             modifier = Modifier.padding(12.dp),

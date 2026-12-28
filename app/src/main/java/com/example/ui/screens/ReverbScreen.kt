@@ -18,7 +18,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MeetingRoom
 import androidx.compose.material.icons.rounded.Pause
@@ -27,6 +30,8 @@ import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Stadium
 import androidx.compose.material.icons.rounded.Waves
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -52,6 +57,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.audio.AcousticSpace
 import com.example.audio.AudioDspParams
 import com.example.audio.ReverbFocusTab
 import com.example.ui.HexaUiState
@@ -69,6 +75,8 @@ import java.util.Locale
 fun ReverbScreen(
     state: HexaUiState,
     onSelectFocus: (ReverbFocusTab) -> Unit,
+    onSelectSpace: (AcousticSpace) -> Unit,
+    onImportCustomIrs: () -> Unit,
     onToggleAudition: () -> Unit,
     onUpdateParams: ((AudioDspParams) -> AudioDspParams) -> Unit,
     onResetRoom: () -> Unit,
@@ -88,7 +96,7 @@ fun ReverbScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 28.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -142,13 +150,25 @@ fun ReverbScreen(
 
         // Visual Hero Card switching between Room Reverb & Stadium Reverb art
         item {
-            Box(
+            Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 640.dp)
-                    .aspectRatio(16f / 7.5f)
-                    .clip(RoundedCornerShape(24.dp)),
+                    .aspectRatio(16f / 7.5f),
+                shape = RoundedCornerShape(28.dp),
+                color = Color.Transparent,
+                border = BorderStroke(
+                    1.2.dp,
+                    Brush.linearGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.56f),
+                            heroAccent.copy(alpha = 0.55f),
+                            Color.White.copy(alpha = 0.10f),
+                        )
+                    ),
+                ),
             ) {
+                Box(modifier = Modifier.fillMaxSize()) {
                 AsyncImage(
                     model = heroRes,
                     contentDescription = if (isStadiumFocus) "Stadium reverb acoustic hall" else "Studio room reverb panels",
@@ -181,7 +201,7 @@ fun ReverbScreen(
                         border = BorderStroke(1.dp, heroAccent.copy(alpha = 0.55f)),
                     ) {
                         Text(
-                            text = if (isStadiumFocus) "ARENA ACOUSTICS" else "CHAMBER ACOUSTICS",
+                            text = if (p.space == AcousticSpace.CUSTOM_IRS) "CUSTOM .WAV IRS" else "IRS ACOUSTICS",
                             style = MaterialTheme.typography.labelSmall,
                             color = heroAccent,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
@@ -189,16 +209,19 @@ fun ReverbScreen(
                     }
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = if (isStadiumFocus) {
-                            "Stadium Reverb • ${String.format(Locale.US, "%.1fs", p.decayTimeMs / 1000f)} Tail"
+                        text = if (p.space == AcousticSpace.CUSTOM_IRS && p.customIrsName.isNotBlank()) {
+                            "Custom IRS • ${p.customIrsName}"
+                        } else if (isStadiumFocus) {
+                            "${p.space.label} IRS • ${String.format(Locale.US, "%.1fs", p.decayTimeMs / 1000f)} Tail"
                         } else {
-                            "Room Reverb • ${(p.roomLevel * 100).toInt()}% Wet"
+                            "${p.space.label} Room IRS • ${(p.roomLevel * 100).toInt()}% Wet"
                         },
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
+            }
             }
         }
 
@@ -240,6 +263,85 @@ fun ReverbScreen(
                     ) {
                         Text(tab.label, style = MaterialTheme.typography.titleSmall)
                     }
+                }
+            }
+        }
+
+        // IRS Space & Custom .wav Loader Card
+        item {
+            StudioSectionCard(
+                modifier = Modifier.widthIn(max = 640.dp),
+                accentBorder = if (p.space == AcousticSpace.CUSTOM_IRS) ElectricCyan else StadiumViolet,
+            ) {
+                StudioSectionHeader(
+                    icon = Icons.Rounded.GraphicEq,
+                    title = "IRS Reverb Spaces",
+                    subtitle = "Small, Medium, Large, Hall, Stadium, Cathedral or .wav",
+                    accentColor = StadiumViolet,
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    AcousticSpace.entries.forEach { space ->
+                        val selected = p.space == space
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onSelectSpace(space) },
+                            label = {
+                                Text(
+                                    text = space.label,
+                                    style = MaterialTheme.typography.titleSmall,
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = StadiumViolet.copy(alpha = 0.24f),
+                                selectedLabelColor = StadiumViolet,
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = selected,
+                                selectedBorderColor = StadiumViolet.copy(alpha = 0.65f),
+                                borderColor = MaterialTheme.colorScheme.outlineVariant,
+                            ),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("reverb_space_chip_${space.name.lowercase()}"),
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = onImportCustomIrs,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("import_custom_irs_button"),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (p.space == AcousticSpace.CUSTOM_IRS) ElectricCyan else MaterialTheme.colorScheme.outline,
+                    ),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.FileOpen,
+                        contentDescription = null,
+                        tint = ElectricCyan,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (p.customIrsName.isNotBlank()) {
+                            "IRS: ${p.customIrsName} (Change .wav)"
+                        } else {
+                            "Import Custom .wav IRS"
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
                 }
             }
         }

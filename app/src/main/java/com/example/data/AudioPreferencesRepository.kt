@@ -33,11 +33,11 @@ class AudioPreferencesRepository(private val context: Context) {
     private object Keys {
         val ENGINE_ENABLED = booleanPreferencesKey("engine_enabled")
         val SPACE = stringPreferencesKey("space")
+        val CUSTOM_IRS_NAME = stringPreferencesKey("custom_irs_name")
         val ORBIT_ENABLED = booleanPreferencesKey("orbit_enabled")
         val ORBIT_MODE = stringPreferencesKey("orbit_mode")
         val ORBIT_SPEED = floatPreferencesKey("orbit_speed")
         val ORBIT_DEPTH = floatPreferencesKey("orbit_depth")
-        val MANUAL_ANGLE = floatPreferencesKey("manual_angle")
         val SPATIAL_WIDTH = floatPreferencesKey("spatial_width")
         val BASS_BOOST = floatPreferencesKey("bass_boost")
         val ROOM_LEVEL = floatPreferencesKey("room_level")
@@ -60,19 +60,25 @@ class AudioPreferencesRepository(private val context: Context) {
         val KEEP_ALIVE = booleanPreferencesKey("keep_alive")
     }
 
+    private fun parseAcousticSpace(raw: String?): AcousticSpace = when (raw) {
+        "ROOM" -> AcousticSpace.MEDIUM
+        "STUDIO" -> AcousticSpace.SMALL
+        null, "" -> AcousticSpace.HALL
+        else -> runCatching { AcousticSpace.valueOf(raw) }.getOrDefault(AcousticSpace.HALL)
+    }
+
     val stateFlow: Flow<StoredAppState> = context.hexaDataStore.data.map { prefs ->
         val params = AudioDspParams(
             engineEnabled = prefs[Keys.ENGINE_ENABLED] ?: false,
-            space = prefs[Keys.SPACE]?.let { runCatching { AcousticSpace.valueOf(it) }.getOrNull() }
-                ?: AcousticSpace.STADIUM,
+            space = parseAcousticSpace(prefs[Keys.SPACE]),
+            customIrsName = prefs[Keys.CUSTOM_IRS_NAME] ?: "",
             orbitEnabled = prefs[Keys.ORBIT_ENABLED] ?: true,
             orbitMode = prefs[Keys.ORBIT_MODE]?.let { runCatching { OrbitMode.valueOf(it) }.getOrNull() }
                 ?: OrbitMode.CIRCULAR,
             orbitSpeedHz = prefs[Keys.ORBIT_SPEED] ?: 0.28f,
-            orbitDepth = prefs[Keys.ORBIT_DEPTH] ?: 0.86f,
-            manualAngleDeg = prefs[Keys.MANUAL_ANGLE] ?: 35f,
-            spatialWidth = prefs[Keys.SPATIAL_WIDTH] ?: 0.85f,
-            bassBoost = prefs[Keys.BASS_BOOST] ?: 0.42f,
+            orbitDepth = prefs[Keys.ORBIT_DEPTH] ?: 0.92f,
+            spatialWidth = prefs[Keys.SPATIAL_WIDTH] ?: 0.90f,
+            bassBoost = prefs[Keys.BASS_BOOST] ?: 0.45f,
             roomLevel = prefs[Keys.ROOM_LEVEL] ?: 0.52f,
             roomDensity = prefs[Keys.ROOM_DENSITY] ?: 0.80f,
             diffusion = prefs[Keys.DIFFUSION] ?: 0.88f,
@@ -89,7 +95,7 @@ class AudioPreferencesRepository(private val context: Context) {
         )
         StoredAppState(
             params = params,
-            activePresetId = prefs[Keys.ACTIVE_PRESET_ID] ?: "preset_mega_stadium",
+            activePresetId = prefs[Keys.ACTIVE_PRESET_ID] ?: "preset_16d_concert",
             customPresets = decodePresets(prefs[Keys.CUSTOM_PRESETS_JSON]),
             autoStartOnBoot = prefs[Keys.AUTO_START_BOOT] ?: false,
             keepAliveEnabled = prefs[Keys.KEEP_ALIVE] ?: true,
@@ -102,11 +108,11 @@ class AudioPreferencesRepository(private val context: Context) {
         context.hexaDataStore.edit { prefs ->
             prefs[Keys.ENGINE_ENABLED] = params.engineEnabled
             prefs[Keys.SPACE] = params.space.name
+            prefs[Keys.CUSTOM_IRS_NAME] = params.customIrsName
             prefs[Keys.ORBIT_ENABLED] = params.orbitEnabled
             prefs[Keys.ORBIT_MODE] = params.orbitMode.name
             prefs[Keys.ORBIT_SPEED] = params.orbitSpeedHz
             prefs[Keys.ORBIT_DEPTH] = params.orbitDepth
-            prefs[Keys.MANUAL_ANGLE] = params.manualAngleDeg
             prefs[Keys.SPATIAL_WIDTH] = params.spatialWidth
             prefs[Keys.BASS_BOOST] = params.bassBoost
             prefs[Keys.ROOM_LEVEL] = params.roomLevel
@@ -146,11 +152,11 @@ class AudioPreferencesRepository(private val context: Context) {
             val p = preset.params
             val paramsObj = JSONObject().apply {
                 put("space", p.space.name)
+                put("customIrsName", p.customIrsName)
                 put("orbitEnabled", p.orbitEnabled)
                 put("orbitMode", p.orbitMode.name)
                 put("orbitSpeedHz", p.orbitSpeedHz.toDouble())
                 put("orbitDepth", p.orbitDepth.toDouble())
-                put("manualAngleDeg", p.manualAngleDeg.toDouble())
                 put("spatialWidth", p.spatialWidth.toDouble())
                 put("bassBoost", p.bassBoost.toDouble())
                 put("roomLevel", p.roomLevel.toDouble())
@@ -188,16 +194,15 @@ class AudioPreferencesRepository(private val context: Context) {
                     val obj = arr.getJSONObject(i)
                     val pObj = obj.getJSONObject("params")
                     val params = AudioDspParams(
-                        space = runCatching { AcousticSpace.valueOf(pObj.optString("space", "STADIUM")) }
-                            .getOrDefault(AcousticSpace.STADIUM),
+                        space = parseAcousticSpace(pObj.optString("space", "HALL")),
+                        customIrsName = pObj.optString("customIrsName", ""),
                         orbitEnabled = pObj.optBoolean("orbitEnabled", true),
                         orbitMode = runCatching { OrbitMode.valueOf(pObj.optString("orbitMode", "CIRCULAR")) }
                             .getOrDefault(OrbitMode.CIRCULAR),
                         orbitSpeedHz = pObj.optDouble("orbitSpeedHz", 0.28).toFloat(),
-                        orbitDepth = pObj.optDouble("orbitDepth", 0.86).toFloat(),
-                        manualAngleDeg = pObj.optDouble("manualAngleDeg", 35.0).toFloat(),
-                        spatialWidth = pObj.optDouble("spatialWidth", 0.85).toFloat(),
-                        bassBoost = pObj.optDouble("bassBoost", 0.42).toFloat(),
+                        orbitDepth = pObj.optDouble("orbitDepth", 0.92).toFloat(),
+                        spatialWidth = pObj.optDouble("spatialWidth", 0.90).toFloat(),
+                        bassBoost = pObj.optDouble("bassBoost", 0.45).toFloat(),
                         roomLevel = pObj.optDouble("roomLevel", 0.52).toFloat(),
                         roomDensity = pObj.optDouble("roomDensity", 0.80).toFloat(),
                         diffusion = pObj.optDouble("diffusion", 0.88).toFloat(),

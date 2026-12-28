@@ -108,25 +108,15 @@ fun SplashIntroScreen(
         label = "glow_pulse",
     )
 
-    Box(
+    com.example.ui.components.LiquidGlassBackdrop(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(
-                        StadiumViolet.copy(alpha = 0.24f),
-                        ElectricCyan.copy(alpha = 0.10f),
-                        ObsidianBg,
-                    )
-                )
-            )
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onFinished,
             )
             .testTag("splash_intro_screen"),
-        contentAlignment = Alignment.Center,
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val center = Offset(size.width / 2f, size.height / 2f)
@@ -135,35 +125,35 @@ fun SplashIntroScreen(
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        ElectricCyan.copy(alpha = 0.20f),
-                        StadiumViolet.copy(alpha = 0.12f),
+                        ElectricCyan.copy(alpha = 0.24f),
+                        StadiumViolet.copy(alpha = 0.14f),
                         Color.Transparent,
                     ),
                     center = center,
-                    radius = baseR * 1.35f,
+                    radius = baseR * 1.38f,
                 ),
-                radius = baseR * 1.35f,
+                radius = baseR * 1.38f,
                 center = center,
             )
 
-            listOf(0.72f, 0.94f, 1.16f).forEachIndexed { idx, factor ->
+            listOf(0.76f, 0.98f, 1.20f).forEachIndexed { idx, factor ->
                 val ringColor = when (idx) {
-                    0 -> ElectricCyan.copy(alpha = 0.42f)
-                    1 -> StadiumViolet.copy(alpha = 0.28f)
-                    else -> WarmAmber.copy(alpha = 0.14f)
+                    0 -> Color.White.copy(alpha = 0.34f)
+                    1 -> ElectricCyan.copy(alpha = 0.32f)
+                    else -> StadiumViolet.copy(alpha = 0.20f)
                 }
                 drawCircle(
                     color = ringColor,
                     radius = baseR * factor,
                     center = center,
-                    style = Stroke(width = if (idx == 0) 2.dp.toPx() else 1.2.dp.toPx()),
+                    style = Stroke(width = if (idx == 0) 1.8.dp.toPx() else 1.2.dp.toPx()),
                 )
             }
 
             val rad1 = Math.toRadians(ringRotation.toDouble())
             val rad2 = Math.toRadians((ringRotation + 180f).toDouble())
-            val orbitR1 = baseR * 0.94f
-            val orbitR2 = baseR * 1.16f
+            val orbitR1 = baseR * 0.98f
+            val orbitR2 = baseR * 1.20f
 
             val p1 = Offset(
                 center.x + (cos(rad1) * orbitR1).toFloat(),
@@ -173,119 +163,128 @@ fun SplashIntroScreen(
                 center.x + (cos(rad2) * orbitR2).toFloat(),
                 center.y + (sin(rad2) * orbitR2).toFloat(),
             )
-            drawCircle(color = ElectricCyan.copy(alpha = 0.35f), radius = 14.dp.toPx(), center = p1)
-            drawCircle(color = ElectricCyan, radius = 5.dp.toPx(), center = p1)
-            drawCircle(color = StadiumViolet.copy(alpha = 0.35f), radius = 12.dp.toPx(), center = p2)
+            drawCircle(color = ElectricCyan.copy(alpha = 0.40f), radius = 15.dp.toPx(), center = p1)
+            drawCircle(color = Color.White, radius = 5.dp.toPx(), center = p1)
+            drawCircle(color = StadiumViolet.copy(alpha = 0.40f), radius = 13.dp.toPx(), center = p2)
             drawCircle(color = StadiumViolet, radius = 4.5.dp.toPx(), center = p2)
 
             drawArc(
                 brush = Brush.sweepGradient(
-                    colors = listOf(Color.Transparent, ElectricCyan, StadiumViolet, Color.Transparent),
+                    colors = listOf(Color.Transparent, Color.White, ElectricCyan, StadiumViolet, Color.Transparent),
                     center = center,
                 ),
                 startAngle = ringRotation,
-                sweepAngle = 110f,
+                sweepAngle = 115f,
                 useCenter = false,
-                topLeft = Offset(center.x - baseR * 0.72f, center.y - baseR * 0.72f),
-                size = Size(baseR * 1.44f, baseR * 1.44f),
+                topLeft = Offset(center.x - baseR * 0.76f, center.y - baseR * 0.76f),
+                size = Size(baseR * 1.52f, baseR * 1.52f),
                 style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round),
             )
         }
 
-        Column(
+        com.example.ui.components.LiquidGlassSurface(
             modifier = Modifier
+                .align(Alignment.Center)
                 .fillMaxWidth()
-                .padding(horizontal = 28.dp)
+                .padding(horizontal = 24.dp)
                 .alpha(titleAlpha)
                 .scale(titleScale),
-            horizontalAlignment = Alignment.CenterHorizontally,
+            cornerRadius = 36.dp,
+            accentBorder = ElectricCyan,
         ) {
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = ElectricCyan.copy(alpha = 0.14f),
-                border = BorderStroke(
-                    width = 1.dp,
-                    brush = Brush.horizontalGradient(listOf(ElectricCyan, StadiumViolet)),
-                ),
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 34.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text(
-                    text = "LIVE 16D • SPATIAL ENGINE",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = ElectricCyan,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 2.sp,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                )
-            }
-
-            Spacer(modifier = Modifier.height(22.dp))
-
-            Text(
-                text = "丂卄卂ㄩ尺ㄚ卂",
-                style = MaterialTheme.typography.displaySmall.copy(
-                    fontSize = 36.sp,
-                    letterSpacing = 3.sp,
-                    fontWeight = FontWeight.Bold,
-                    brush = Brush.linearGradient(
-                        colors = listOf(Color.White, ElectricCyan, StadiumViolet),
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color.White.copy(alpha = 0.12f),
+                    border = BorderStroke(
+                        width = 1.dp,
+                        brush = Brush.horizontalGradient(listOf(Color.White.copy(alpha = 0.65f), ElectricCyan, StadiumViolet)),
                     ),
-                ),
-                textAlign = TextAlign.Center,
-                modifier = Modifier.testTag("splash_creator_name"),
-            )
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Text(
-                text = "Live 16D Audio Studio",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                letterSpacing = 1.2.sp,
-            )
-
-            Spacer(modifier = Modifier.height(26.dp))
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val barHeights = listOf(12f, 22f, 30f, 18f, 32f, 20f, 14f)
-                barHeights.forEachIndexed { idx, h ->
-                    val phase = sin((ringRotation / 360.0) * 2.0 * PI + idx * 0.9).toFloat()
-                    val animatedH = (h * (0.55f + 0.45f * (phase * 0.5f + 0.5f))).dp
-                    Box(
-                        modifier = Modifier
-                            .width(4.dp)
-                            .height(animatedH)
-                            .clip(RoundedCornerShape(50))
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(ElectricCyan, StadiumViolet),
-                                )
-                            ),
+                ) {
+                    Text(
+                        text = "LIVE 16D • VELVET GLASS",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ElectricCyan,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 2.sp,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
                     )
                 }
+
+                Spacer(modifier = Modifier.height(22.dp))
+
+                Text(
+                    text = "丂卄卂ㄩ尺ㄚ卂",
+                    style = MaterialTheme.typography.displaySmall.copy(
+                        fontSize = 36.sp,
+                        letterSpacing = 3.sp,
+                        fontWeight = FontWeight.Bold,
+                        brush = Brush.linearGradient(
+                            colors = listOf(Color.White, ElectricCyan, StadiumViolet),
+                        ),
+                    ),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.testTag("splash_creator_name"),
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Text(
+                    text = "Live 16D Audio Studio",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    letterSpacing = 1.2.sp,
+                )
+
+                Spacer(modifier = Modifier.height(24.dp))
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val barHeights = listOf(12f, 22f, 30f, 18f, 32f, 20f, 14f)
+                    barHeights.forEachIndexed { idx, h ->
+                        val phase = sin((ringRotation / 360.0) * 2.0 * PI + idx * 0.9).toFloat()
+                        val animatedH = (h * (0.55f + 0.45f * (phase * 0.5f + 0.5f))).dp
+                        Box(
+                            modifier = Modifier
+                                .width(4.dp)
+                                .height(animatedH)
+                                .clip(RoundedCornerShape(50))
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(Color.White, ElectricCyan, StadiumViolet),
+                                    )
+                                ),
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(22.dp))
+
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier
+                        .width(156.dp)
+                        .height(3.5.dp)
+                        .clip(RoundedCornerShape(50)),
+                    color = ElectricCyan,
+                    trackColor = Color.White.copy(alpha = 0.16f),
+                )
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Text(
+                    text = "Tap anywhere to enter",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                )
             }
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            LinearProgressIndicator(
-                progress = { progress },
-                modifier = Modifier
-                    .width(150.dp)
-                    .height(3.dp)
-                    .clip(RoundedCornerShape(50)),
-                color = ElectricCyan,
-                trackColor = Color.White.copy(alpha = 0.12f),
-            )
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            Text(
-                text = "Tap anywhere to enter",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-            )
         }
     }
 }

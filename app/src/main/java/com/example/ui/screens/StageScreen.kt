@@ -65,11 +65,11 @@ import java.util.Locale
 fun StageScreen(
     state: HexaUiState,
     onToggleEngine: () -> Unit,
+    onToggleLiveCapture: () -> Unit,
     onToggleAudition: () -> Unit,
     onSelectSpace: (AcousticSpace) -> Unit,
     onSelectOrbitMode: (OrbitMode) -> Unit,
     onToggleOrbit: (Boolean) -> Unit,
-    onManualAngleChange: (Float) -> Unit,
     onOrbitSpeedChange: (Float) -> Unit,
     onOrbitDepthChange: (Float) -> Unit,
     onSpatialWidthChange: (Float) -> Unit,
@@ -78,13 +78,13 @@ fun StageScreen(
     modifier: Modifier = Modifier,
 ) {
     val params = state.params
-    val isLive = params.engineEnabled || state.isAuditionPlaying
+    val isLive = params.engineEnabled || state.isAuditionPlaying || state.isCaptureActive
     val sessionCount = state.diagnostics.activeSessions.size
     val displayDeg = (((Math.toDegrees(state.orbitAngleRad.toDouble()).toFloat()) % 360f) + 360f) % 360f
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 28.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -145,52 +145,16 @@ fun StageScreen(
             }
         }
 
-        // Master Power + Audition Strip with glowing glass styling
+        // Master Power + Audition Strip in luminous Liquid Glass
         item {
-            Surface(
+            com.example.ui.components.LiquidGlassSurface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 640.dp),
-                shape = RoundedCornerShape(26.dp),
-                color = androidx.compose.ui.graphics.Color.Transparent,
-                border = BorderStroke(
-                    width = 1.2.dp,
-                    brush = if (params.engineEnabled) {
-                        androidx.compose.ui.graphics.Brush.linearGradient(
-                            listOf(ElectricCyan.copy(alpha = 0.85f), EmeraldActive.copy(alpha = 0.65f), StadiumViolet.copy(alpha = 0.55f))
-                        )
-                    } else {
-                        androidx.compose.ui.graphics.Brush.linearGradient(
-                            listOf(
-                                androidx.compose.ui.graphics.Color.White.copy(alpha = 0.14f),
-                                StadiumViolet.copy(alpha = 0.25f),
-                                androidx.compose.ui.graphics.Color.White.copy(alpha = 0.04f),
-                            )
-                        )
-                    },
-                ),
+                cornerRadius = 30.dp,
+                accentBorder = if (params.engineEnabled || state.isCaptureActive) EmeraldActive else ElectricCyan,
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            androidx.compose.ui.graphics.Brush.linearGradient(
-                                colors = if (params.engineEnabled) {
-                                    listOf(
-                                        ElectricCyan.copy(alpha = 0.20f),
-                                        StadiumViolet.copy(alpha = 0.16f),
-                                        MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f),
-                                    )
-                                } else {
-                                    listOf(
-                                        StadiumViolet.copy(alpha = 0.10f),
-                                        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.80f),
-                                        MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f),
-                                    )
-                                }
-                            )
-                        )
-                ) {
+                Box(modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier.padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -250,7 +214,12 @@ fun StageScreen(
                             }
                             com.example.ui.components.LiveEqualizerBars(
                                 active = isLive,
-                                audioLevel = if (state.isAuditionPlaying) state.auditionLevel else if (params.engineEnabled) 0.65f else 0f,
+                                audioLevel = when {
+                                    state.isCaptureActive && state.captureLevel > 0.01f -> state.captureLevel
+                                    state.isAuditionPlaying -> state.auditionLevel
+                                    params.engineEnabled -> 0.65f
+                                    else -> 0f
+                                },
                                 modifier = Modifier.height(24.dp),
                             )
                         }
@@ -314,6 +283,44 @@ fun StageScreen(
                                 )
                             }
                         }
+
+                        if (state.captureSupported) {
+                            OutlinedButton(
+                                onClick = onToggleLiveCapture,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("live_capture_irs_button"),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (state.isCaptureActive) EmeraldActive else StadiumViolet.copy(alpha = 0.65f),
+                                ),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.GraphicEq,
+                                    contentDescription = null,
+                                    tint = if (state.isCaptureActive) EmeraldActive else StadiumViolet,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = if (state.isCaptureActive) {
+                                        "Live Capture (True IRS) ON"
+                                    } else {
+                                        "Enable Live Capture (True IRS)"
+                                    },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (state.isCaptureActive) EmeraldActive else MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                            Text(
+                                text = state.captureStatus,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (state.isCaptureActive) EmeraldActive else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
@@ -328,7 +335,7 @@ fun StageScreen(
                 StudioSectionHeader(
                     icon = Icons.Rounded.Radar,
                     title = "16D Orbital Soundstage",
-                    subtitle = "Drag node to aim sound manually around headphones",
+                    subtitle = "Smooth 360° auto-orbit around headphones (scroll-safe)",
                     trailing = {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
@@ -349,7 +356,6 @@ fun StageScreen(
                     orbitAngleRad = state.orbitAngleRad,
                     audioLevel = state.auditionLevel,
                     isLive = isLive,
-                    onManualAngleChange = onManualAngleChange,
                 )
                 Spacer(modifier = Modifier.height(12.dp))
 
@@ -385,8 +391,8 @@ fun StageScreen(
             StudioSectionCard(modifier = Modifier.widthIn(max = 640.dp)) {
                 StudioSectionHeader(
                     icon = Icons.Rounded.GraphicEq,
-                    title = "Acoustic Environment",
-                    subtitle = "One-tap Room, Hall & Stadium voicing",
+                    title = "IRS Acoustic Space",
+                    subtitle = "Small, Medium, Large, Hall, Stadium & Custom IRS",
                     accentColor = StadiumViolet,
                     trailing = {
                         OutlinedButton(
@@ -499,7 +505,7 @@ fun StageScreen(
                     value = params.orbitSpeedHz,
                     valueRange = 0.05f..2.0f,
                     onValueChange = onOrbitSpeedChange,
-                    enabled = params.orbitEnabled && params.orbitMode != OrbitMode.MANUAL,
+                    enabled = params.orbitEnabled,
                     accentColor = ElectricCyan,
                     testTag = "slider_orbit_speed",
                 )
@@ -545,9 +551,18 @@ private fun MetricChip(
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
-        color = accent.copy(alpha = 0.10f),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.25f)),
+        shape = RoundedCornerShape(16.dp),
+        color = accent.copy(alpha = 0.14f),
+        border = BorderStroke(
+            1.dp,
+            androidx.compose.ui.graphics.Brush.linearGradient(
+                listOf(
+                    androidx.compose.ui.graphics.Color.White.copy(alpha = 0.42f),
+                    accent.copy(alpha = 0.42f),
+                    androidx.compose.ui.graphics.Color.White.copy(alpha = 0.08f),
+                )
+            ),
+        ),
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),

@@ -10,7 +10,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.app.Activity
 import android.media.audiofx.AudioEffect
+import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
@@ -28,9 +30,8 @@ import kotlinx.coroutines.launch
 
 /**
  * Persistent foreground service keeping Live 16D audio effects running across all apps.
- * Combines broadcast session capture with automatic ADB `dumpsys audio` polling (when
- * android.permission.DUMP is granted) so YouTube, Spotify, Instagram, Chrome & games
- * all receive live 16D panning, EQ, bass, virtualizer, and reverb effects.
+ * Supports both system-wide DSP racks (session 0 + ADB `dumpsys audio` polling) and
+ * Android 10+ MediaProjection AudioPlaybackCapture for true IRS convolution reverb.
  */
 class SpatialAudioService : Service() {
 
@@ -74,15 +75,46 @@ class SpatialAudioService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        var promoteToMediaProjection = false
+
         when (intent?.action) {
             ACTION_STOP -> {
                 stopScannerLoop()
+                GlobalAudioEngine.captureEngine.stopCapture()
                 val updated = GlobalAudioEngine.params.value.copy(engineEnabled = false)
                 GlobalAudioEngine.updateParams(updated)
                 GlobalAudioEngine.setServiceRunning(false)
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
+            }
+            ACTION_START_CAPTURE -> {
+                promoteToMediaProjection = true
+                // Android 14+ requires startForeground with mediaProjection type BEFORE getMediaProjection()
+                startForegroundInternal(includeProjection = true)
+                val resultCode = intent.getIntExtra(EXTRA_PROJECTION_CODE, Activity.RESULT_CANCELED)
+                val resultData: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(EXTRA_PROJECTION_DATA, Intent::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(EXTRA_PROJECTION_DATA)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                    resultCode == Activity.RESULT_OK && resultData != null
+                ) {
+                    val mpm = getSystemService(MediaProjectionManager::class.java)
+                    val projection = runCatching { mpm?.getMediaProjection(resultCode, resultData) }.getOrNull()
+                    if (projection != null) {
+                        val updated = GlobalAudioEngine.params.value.copy(engineEnabled = true)
+                        GlobalAudioEngine.updateParams(updated)
+                        GlobalAudioEngine.setServiceRunning(true)
+                        GlobalAudioEngine.captureEngine.startCapture(projection)
+                        startScannerLoop()
+                    }
+                }
+            }
+            ACTION_STOP_CAPTURE -> {
+                GlobalAudioEngine.captureEngine.stopCapture()
             }
             ACTION_TOGGLE -> {
                 val current = GlobalAudioEngine.params.value
@@ -105,21 +137,29 @@ class SpatialAudioService : Service() {
             }
         }
 
+        val keepProjectionType = promoteToMediaProjection || GlobalAudioEngine.captureEngine.isCapturing.value
+        startForegroundInternal(includeProjection = keepProjectionType)
+        return START_STICKY
+    }
+
+    private fun startForegroundInternal(includeProjection: Boolean) {
         val notification = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
-            )
+            val type = if (includeProjection) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK or
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            } else {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            }
+            startForeground(NOTIFICATION_ID, notification, type)
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
-        return START_STICKY
     }
 
     override fun onDestroy() {
         stopScannerLoop()
+        GlobalAudioEngine.captureEngine.stopCapture()
         serviceScope.cancel()
         runCatching { unregisterReceiver(sessionReceiver) }
         GlobalAudioEngine.setServiceRunning(false)
@@ -174,6 +214,7 @@ class SpatialAudioService : Service() {
     private fun buildNotification(): Notification {
         val p = GlobalAudioEngine.params.value
         val activeSessions = GlobalAudioEngine.runtime.value.activeSessions.size
+        val capturing = GlobalAudioEngine.captureEngine.isCapturing.value
 
         val openAppIntent = PendingIntent.getActivity(
             this,
@@ -198,13 +239,13 @@ class SpatialAudioService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val title = if (p.engineEnabled) {
-            getString(R.string.notification_title_active)
-        } else {
-            getString(R.string.notification_title_paused)
+        val title = when {
+            capturing && p.engineEnabled -> "Live 16D • True IRS Active"
+            p.engineEnabled -> getString(R.string.notification_title_active)
+            else -> getString(R.string.notification_title_paused)
         }
         val decaySec = String.format(java.util.Locale.US, "%.1fs", p.decayTimeMs / 1000f)
-        val content = "${p.space.label} • Decay $decaySec • Echo ${p.echoDelayMs.toInt()}ms • $activeSessions session(s)"
+        val content = "${p.space.label} IRS • Decay $decaySec • Echo ${p.echoDelayMs.toInt()}ms • $activeSessions session(s)"
 
         val toggleLabel = if (p.engineEnabled) {
             getString(R.string.notification_action_pause)
@@ -230,16 +271,37 @@ class SpatialAudioService : Service() {
         const val CHANNEL_ID = "live16d_engine_channel"
         const val NOTIFICATION_ID = 1601
         const val ACTION_START = "com.example.audio.ACTION_START"
+        const val ACTION_START_CAPTURE = "com.example.audio.ACTION_START_CAPTURE"
+        const val ACTION_STOP_CAPTURE = "com.example.audio.ACTION_STOP_CAPTURE"
         const val ACTION_TOGGLE = "com.example.audio.ACTION_TOGGLE"
         const val ACTION_SCAN_NOW = "com.example.audio.ACTION_SCAN_NOW"
         const val ACTION_REFRESH = "com.example.audio.ACTION_REFRESH"
         const val ACTION_STOP = "com.example.audio.ACTION_STOP"
+        const val EXTRA_PROJECTION_CODE = "extra_projection_code"
+        const val EXTRA_PROJECTION_DATA = "extra_projection_data"
 
         fun start(context: Context) {
             val intent = Intent(context, SpatialAudioService::class.java).apply {
                 action = ACTION_START
             }
             ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun startCapture(context: Context, resultCode: Int, data: Intent) {
+            val intent = Intent(context, SpatialAudioService::class.java).apply {
+                action = ACTION_START_CAPTURE
+                putExtra(EXTRA_PROJECTION_CODE, resultCode)
+                putExtra(EXTRA_PROJECTION_DATA, data)
+            }
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun stopCapture(context: Context) {
+            if (!GlobalAudioEngine.runtime.value.serviceRunning) return
+            val intent = Intent(context, SpatialAudioService::class.java).apply {
+                action = ACTION_STOP_CAPTURE
+            }
+            runCatching { context.startService(intent) }
         }
 
         fun scanNow(context: Context) {

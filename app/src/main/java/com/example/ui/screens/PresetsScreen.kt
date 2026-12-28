@@ -69,7 +69,7 @@ fun PresetsScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 28.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -211,25 +211,23 @@ private fun PresetCard(
     val p = preset.params
     val accent = when (p.space) {
         AcousticSpace.STADIUM, AcousticSpace.CATHEDRAL -> StadiumViolet
-        AcousticSpace.ROOM, AcousticSpace.STUDIO -> WarmAmber
-        AcousticSpace.HALL -> ElectricCyan
+        AcousticSpace.SMALL, AcousticSpace.MEDIUM, AcousticSpace.LARGE -> WarmAmber
+        AcousticSpace.HALL, AcousticSpace.CUSTOM_IRS -> ElectricCyan
     }
 
-    Surface(
+    com.example.ui.components.LiquidGlassSurface(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(26.dp))
             .clickable(onClick = onClick)
             .testTag("preset_card_${preset.id}"),
-        shape = RoundedCornerShape(20.dp),
-        color = if (isActive) accent.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(
-            width = if (isActive) 1.5.dp else 1.dp,
-            color = if (isActive) accent.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outlineVariant,
-        ),
+        cornerRadius = 26.dp,
+        accentBorder = if (isActive) accent else null,
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(

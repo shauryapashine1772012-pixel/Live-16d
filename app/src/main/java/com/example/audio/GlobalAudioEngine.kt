@@ -17,7 +17,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -63,7 +65,20 @@ private class SessionEffectRack(val sessionId: Int, var packageName: String) {
                     false, 0, // post-EQ off
                     true, // soft limiter on so loud reverb never clips
                 ).build()
-                DynamicsProcessing(EFFECT_PRIORITY, sessionId, config).also {
+                DynamicsProcessing(EFFECT_PRIORITY, sessionId, config).also { dp ->
+                    runCatching {
+                        val limiter = DynamicsProcessing.Limiter(
+                            true, // inUse
+                            true, // enabled
+                            0,    // linkGroup
+                            2f,   // attackTime ms
+                            80f,  // releaseTime ms
+                            8f,   // ratio
+                            -1.5f,// threshold dB
+                            0f,   // postGain dB
+                        )
+                        dp.setLimiterAllChannelsTo(limiter)
+                    }
                     attached.add("16D Pan")
                     attachNotes.add("DP:OK")
                 }
@@ -136,36 +151,31 @@ private class SessionEffectRack(val sessionId: Int, var packageName: String) {
 
     fun summaryLog(): String = attachNotes.joinToString(" • ")
 
-    fun applyParams(params: AudioDspParams, orbitAngleRad: Float) {
-        val active = params.engineEnabled
-        val depth = if (params.orbitEnabled) params.orbitDepth else 0f
-        val panSin = sin(orbitAngleRad.toDouble()).toFloat() * depth // -1 (L) .. +1 (R)
-        val frontBackCos = cos(orbitAngleRad.toDouble()).toFloat() * depth // +1 front .. -1 rear
-        val orbitWave = 0.5f + 0.5f * panSin
+    fun applyParams(params: AudioDspParams, orbitAngleRad: Float, bypassForCapture: Boolean = false) {
+        applyStaticEffects(params, bypassForCapture)
+        applyOrbitFrame(params, orbitAngleRad, bypassForCapture)
+    }
 
-        // 1. TRUE 16D Left/Right Orbit Pan + Air EQ via DynamicsProcessing (API 28+)
+    /**
+     * Applies Pre-EQ, Equalizer, EnvironmentalReverb (with PresetReverb fallback), and BassBoost.
+     * Called ONLY when parameters change so filter states are never reset mid-orbit.
+     */
+    fun applyStaticEffects(params: AudioDspParams, bypassForCapture: Boolean = false) {
+        val active = params.engineEnabled && !bypassForCapture
+
+        // 1. DynamicsProcessing Pre-EQ (only updated on param change — eliminates zipper glitches!)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             dynamics?.let { dp ->
                 runCatching {
                     dp.enabled = active
                     if (active) {
-                        // Swing up to +/- 14 dB between L and R channels for unmistakable 16D orbit!
-                        val panSwingDb = 11.5f * depth
-                        val distanceDropDb = ((1f - frontBackCos) * 0.5f) * 3.2f
-                        val gainLeftDb = (-panSin * panSwingDb - distanceDropDb).coerceIn(-18f, 6f)
-                        val gainRightDb = (panSin * panSwingDb - distanceDropDb).coerceIn(-18f, 6f)
-
-                        dp.setInputGainbyChannel(0, gainLeftDb)
-                        dp.setInputGainbyChannel(1, gainRightDb)
-
-                        // Shape 5-band Pre-EQ to match Room vs Stadium warmth & air
-                        val bassDb = params.bassBoost * 6.5f + params.roomLevel * 1.5f
+                        val bassDb = params.bassBoost * 6.5f + params.roomLevel * 1.6f
                         val midScoopDb = -params.stadiumMix * 2.5f
-                        val airDb = (params.hfDampingRatio - 0.7f) * 4.0f + params.stadiumMix * 2.5f
+                        val airDb = (params.hfDampingRatio - 0.7f) * 4.2f + params.stadiumMix * 2.6f
                         val bandFreqs = floatArrayOf(65f, 220f, 800f, 3200f, 10000f)
                         val bandGains = floatArrayOf(
                             bassDb.coerceIn(-6f, 8f),
-                            (params.roomLevel * 3.0f - params.stadiumMix * 1.5f).coerceIn(-6f, 6f),
+                            (params.roomLevel * 3.0f - params.stadiumMix * 1.4f).coerceIn(-6f, 6f),
                             midScoopDb.coerceIn(-6f, 6f),
                             (airDb * 0.75f).coerceIn(-6f, 7f),
                             airDb.coerceIn(-6f, 8f),
@@ -184,7 +194,7 @@ private class SessionEffectRack(val sessionId: Int, var packageName: String) {
             }
         }
 
-        // 2. Universal 5-Band Equalizer (works on almost all devices even when DP/EnvReverb blocked)
+        // 2. Universal 5-Band Equalizer
         equalizer?.let { eq ->
             runCatching {
                 val range = eq.bandLevelRange
@@ -210,20 +220,20 @@ private class SessionEffectRack(val sessionId: Int, var packageName: String) {
             }
         }
 
-        // 3. EnvironmentalReverb — set each property individually BEFORE enabling so 1 bad HAL setter can't abort the rest
+        // 3. EnvironmentalReverb — set each property individually before enabling
         var envReverbActuallyEnabled = false
         envReverb?.let { er ->
             if (active) {
-                val roomMb = ((-4500f) + params.roomLevel * 4500f).toInt().coerceIn(-9000, 0).toShort()
-                val roomHfMb = ((-3000f) + params.hfDampingRatio.coerceIn(0.1f, 2f) * 1400f)
+                val roomMb = ((-4000f) + params.roomLevel * 4000f).toInt().coerceIn(-9000, 0).toShort()
+                val roomHfMb = ((-2600f) + params.hfDampingRatio.coerceIn(0.1f, 2f) * 1300f)
                     .toInt().coerceIn(-9000, 0).toShort()
                 val decayMs = params.decayTimeMs.toInt().coerceIn(100, 20000)
                 val decayHfRatio = (params.hfDampingRatio * 1000f).toInt().coerceIn(100, 2000).toShort()
-                val reflectionsMb = ((-3500f) + params.earlyReflections * 4000f)
+                val reflectionsMb = ((-3000f) + params.earlyReflections * 4000f)
                     .toInt().coerceIn(-9000, 1000).toShort()
                 val reflectionsDelayMs = (params.echoDelayMs * 0.25f).toInt().coerceIn(0, 300)
-                val reverbBaseMb = -3200f + params.stadiumMix * 4800f
-                val echoLiftMb = if (params.echoEnabled) params.echoMix * 450f else 0f
+                val reverbBaseMb = -2600f + params.stadiumMix * 4600f
+                val echoLiftMb = if (params.echoEnabled) params.echoMix * 500f else 0f
                 val reverbLevelMb = (reverbBaseMb + echoLiftMb).toInt().coerceIn(-9000, 2000).toShort()
                 val reverbDelayMs = params.preDelayMs.toInt().coerceIn(0, 100)
                 val diffusionPermille = (params.diffusion * 1000f).toInt().coerceIn(0, 1000).toShort()
@@ -246,7 +256,8 @@ private class SessionEffectRack(val sessionId: Int, var packageName: String) {
             }
         }
 
-        // 4. PresetReverb — active whenever EnvReverb isn't enabled on this device HAL
+        // 4. PresetReverb — clean fallback ONLY when EnvironmentalReverb is unavailable/disabled
+        //    so Android AudioFlinger never has two reverb effects fighting on the same session.
         presetReverb?.let { pr ->
             val usePreset = active && !envReverbActuallyEnabled
             runCatching {
@@ -257,28 +268,57 @@ private class SessionEffectRack(val sessionId: Int, var packageName: String) {
             }
         }
 
-        // 5. Virtualizer — spatial width + orbit shimmer
-        virtualizer?.let { virt ->
-            runCatching {
-                if (active) {
-                    runCatching { virt.forceVirtualizationMode(Virtualizer.VIRTUALIZATION_MODE_AUTO) }
-                    if (virt.strengthSupported) {
-                        val modStrength = (params.spatialWidth * 720f + orbitWave * depth * 280f)
-                            .toInt().coerceIn(0, 1000).toShort()
-                        virt.setStrength(modStrength)
-                    }
-                }
-                virt.enabled = active
-            }
-        }
-
-        // 6. BassBoost
+        // 5. BassBoost
         bassBoost?.let { bb ->
             runCatching {
                 if (active && bb.strengthSupported) {
                     bb.setStrength((params.bassBoost * 1000f).toInt().coerceIn(0, 1000).toShort())
                 }
                 bb.enabled = active
+            }
+        }
+    }
+
+    /**
+     * Ultra-smooth fast orbit modulation (~40Hz): updates ONLY stereo channel gains (+/-18 dB)
+     * and Virtualizer strength without touching Pre-EQ or Reverb filter memory.
+     */
+    fun applyOrbitFrame(params: AudioDspParams, orbitAngleRad: Float, bypassForCapture: Boolean = false) {
+        val active = params.engineEnabled && !bypassForCapture
+        val depth = if (params.orbitEnabled) params.orbitDepth.coerceIn(0f, 1f) else 0f
+        val panSin = sin(orbitAngleRad.toDouble()).toFloat() * depth // -1 (L) .. +1 (R)
+        val frontBackCos = cos(orbitAngleRad.toDouble()).toFloat() * depth // +1 front .. -1 rear
+        val orbitWave = 0.5f + 0.5f * abs(panSin)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            dynamics?.let { dp ->
+                runCatching {
+                    if (active) {
+                        val panSwingDb = 18.0f * depth
+                        val distanceDropDb = ((1f - frontBackCos) * 0.5f) * 4.0f
+                        val gainLeftDb = (-panSin * panSwingDb - distanceDropDb).coerceIn(-26f, 2.5f)
+                        val gainRightDb = (panSin * panSwingDb - distanceDropDb).coerceIn(-26f, 2.5f)
+                        dp.setInputGainbyChannel(0, gainLeftDb)
+                        dp.setInputGainbyChannel(1, gainRightDb)
+                    } else {
+                        dp.setInputGainbyChannel(0, 0f)
+                        dp.setInputGainbyChannel(1, 0f)
+                    }
+                }
+            }
+        }
+
+        virtualizer?.let { virt ->
+            runCatching {
+                if (active) {
+                    runCatching { virt.forceVirtualizationMode(Virtualizer.VIRTUALIZATION_MODE_AUTO) }
+                    if (virt.strengthSupported) {
+                        val modStrength = (params.spatialWidth * 680f + orbitWave * depth * 320f)
+                            .toInt().coerceIn(0, 1000).toShort()
+                        virt.setStrength(modStrength)
+                    }
+                }
+                virt.enabled = active
             }
         }
     }
@@ -302,14 +342,16 @@ private class SessionEffectRack(val sessionId: Int, var packageName: String) {
 /**
  * Coordinates Android's global audio output mix (session 0), dynamically discovered
  * third-party app audio sessions (both via broadcast intents and ADB `dumpsys audio`),
- * the smooth 16D orbital modulator loop, and the local real-time AuditionSynthEngine.
+ * the smooth 16D orbital modulator loop (~40Hz), the real-time AudioPlaybackCapture
+ * IRS engine (Android 10+), and the built-in AuditionSynthEngine.
  */
 object GlobalAudioEngine {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var orbitJob: Job? = null
+    private val rackLock = Any()
 
-    private val _params = MutableStateFlow(BuiltInPresets.ALL[1].params)
+    private val _params = MutableStateFlow(BuiltInPresets.ALL.first().params)
     val params: StateFlow<AudioDspParams> = _params.asStateFlow()
 
     private val _orbitAngleRad = MutableStateFlow(0.6f)
@@ -318,8 +360,10 @@ object GlobalAudioEngine {
     private val _runtime = MutableStateFlow(EngineRuntimeSnapshot())
     val runtime: StateFlow<EngineRuntimeSnapshot> = _runtime.asStateFlow()
 
+    @Volatile
     private var sessionZeroRack: SessionEffectRack? = null
-    private val appSessionRacks = LinkedHashMap<Int, SessionEffectRack>()
+    private val appSessionRacks = ConcurrentHashMap<Int, SessionEffectRack>()
+    @Volatile
     private var lastAdbScanStatus: String = "Waiting for service start"
 
     val auditionSynth = AuditionSynthEngine(
@@ -327,15 +371,29 @@ object GlobalAudioEngine {
         getOrbitAngleRad = { _orbitAngleRad.value },
     )
 
+    val captureEngine = AudioCaptureEngine(
+        getParams = { _params.value },
+        getOrbitAngleRad = { _orbitAngleRad.value },
+    )
+
     init {
         startOrbitLoop()
+        scope.launch {
+            captureEngine.isCapturing.collect {
+                applyStaticAllRacks()
+                applyOrbitAllRacks()
+                publishRuntimeSnapshot(_runtime.value.serviceRunning)
+            }
+        }
     }
 
     fun setServiceRunning(running: Boolean) {
         if (running) {
             ensureSessionZeroAttached()
-            applyAllRacks()
+            applyStaticAllRacks()
+            applyOrbitAllRacks()
         } else {
+            captureEngine.stopCapture()
             releaseAllRacks()
         }
         publishRuntimeSnapshot(running)
@@ -346,7 +404,8 @@ object GlobalAudioEngine {
         if (newParams.engineEnabled && sessionZeroRack == null) {
             ensureSessionZeroAttached()
         }
-        applyAllRacks()
+        applyStaticAllRacks()
+        applyOrbitAllRacks()
         publishRuntimeSnapshot(_runtime.value.serviceRunning)
     }
 
@@ -357,15 +416,18 @@ object GlobalAudioEngine {
 
     fun syncDiscoveredSessions(discovered: List<DiscoveredAudioSession>) {
         if (!_params.value.engineEnabled && !_runtime.value.serviceRunning) return
+        val bypass = captureEngine.isCapturing.value
         var changed = false
         discovered.forEach { s ->
             if (s.sessionId > 0) {
                 val existing = appSessionRacks[s.sessionId]
                 if (existing == null) {
                     val rack = SessionEffectRack(s.sessionId, s.packageName)
-                    rack.attach()
-                    rack.applyParams(_params.value, _orbitAngleRad.value)
-                    appSessionRacks[s.sessionId] = rack
+                    synchronized(rackLock) {
+                        rack.attach()
+                        rack.applyParams(_params.value, _orbitAngleRad.value, bypass)
+                        appSessionRacks[s.sessionId] = rack
+                    }
                     changed = true
                 } else if (existing.packageName != s.packageName && s.packageName.isNotBlank()) {
                     existing.packageName = s.packageName
@@ -380,88 +442,111 @@ object GlobalAudioEngine {
 
     fun attachExternalSession(sessionId: Int, packageName: String) {
         if (sessionId <= 0) return
+        val bypass = captureEngine.isCapturing.value
         val existing = appSessionRacks[sessionId]
         if (existing != null) {
-            existing.applyParams(_params.value, _orbitAngleRad.value)
+            synchronized(rackLock) {
+                existing.applyParams(_params.value, _orbitAngleRad.value, bypass)
+            }
             return
         }
         val rack = SessionEffectRack(sessionId, packageName)
-        rack.attach()
-        rack.applyParams(_params.value, _orbitAngleRad.value)
-        appSessionRacks[sessionId] = rack
+        synchronized(rackLock) {
+            rack.attach()
+            rack.applyParams(_params.value, _orbitAngleRad.value, bypass)
+            appSessionRacks[sessionId] = rack
+        }
         publishRuntimeSnapshot(_runtime.value.serviceRunning)
     }
 
     fun detachExternalSession(sessionId: Int) {
-        appSessionRacks.remove(sessionId)?.release()
+        synchronized(rackLock) {
+            appSessionRacks.remove(sessionId)?.release()
+        }
         publishRuntimeSnapshot(_runtime.value.serviceRunning)
     }
 
     private fun ensureSessionZeroAttached() {
-        if (sessionZeroRack != null) return
-        val rack = SessionEffectRack(sessionId = 0, packageName = "Global Mix (All Apps)")
-        rack.attach()
-        sessionZeroRack = rack
+        synchronized(rackLock) {
+            if (sessionZeroRack != null) return
+            val rack = SessionEffectRack(sessionId = 0, packageName = "Global Mix (All Apps)")
+            rack.attach()
+            sessionZeroRack = rack
+        }
         publishRuntimeSnapshot(_runtime.value.serviceRunning)
     }
 
-    private fun applyAllRacks() {
+    private fun applyStaticAllRacks() {
+        val p = _params.value
+        val bypass = captureEngine.isCapturing.value
+        synchronized(rackLock) {
+            sessionZeroRack?.applyStaticEffects(p, bypass)
+            appSessionRacks.values.forEach { it.applyStaticEffects(p, bypass) }
+        }
+    }
+
+    private fun applyOrbitAllRacks() {
         val p = _params.value
         val angle = _orbitAngleRad.value
-        sessionZeroRack?.applyParams(p, angle)
-        appSessionRacks.values.forEach { it.applyParams(p, angle) }
+        val bypass = captureEngine.isCapturing.value
+        synchronized(rackLock) {
+            sessionZeroRack?.applyOrbitFrame(p, angle, bypass)
+            appSessionRacks.values.forEach { it.applyOrbitFrame(p, angle, bypass) }
+        }
     }
 
     private fun releaseAllRacks() {
-        sessionZeroRack?.release()
-        sessionZeroRack = null
-        appSessionRacks.values.forEach { it.release() }
-        appSessionRacks.clear()
+        synchronized(rackLock) {
+            sessionZeroRack?.release()
+            sessionZeroRack = null
+            appSessionRacks.values.forEach { it.release() }
+            appSessionRacks.clear()
+        }
         publishRuntimeSnapshot(false)
     }
 
     private fun publishRuntimeSnapshot(serviceRunning: Boolean) {
-        val zero = sessionZeroRack
-        val sessions = buildList {
-            if (zero != null) {
-                add(
-                    ActiveSessionInfo(
-                        sessionId = 0,
-                        packageName = "Global Mix (All Apps)",
-                        attachedEffects = zero.attachedNames(),
-                    )
-                )
+        val zero: SessionEffectRack?
+        val allRacks: List<SessionEffectRack>
+        val sessions: List<ActiveSessionInfo>
+        synchronized(rackLock) {
+            zero = sessionZeroRack
+            allRacks = buildList {
+                if (zero != null) add(zero)
+                addAll(appSessionRacks.values)
             }
-            appSessionRacks.values.forEach { rack ->
-                add(
-                    ActiveSessionInfo(
-                        sessionId = rack.sessionId,
-                        packageName = rack.packageName.ifBlank { "External Audio App" },
-                        attachedEffects = rack.attachedNames(),
-                    )
+            sessions = allRacks.map { rack ->
+                ActiveSessionInfo(
+                    sessionId = rack.sessionId,
+                    packageName = rack.packageName.ifBlank { "External Audio App" },
+                    attachedEffects = rack.attachedNames(),
                 )
             }
         }
 
         val p = _params.value
-        val totalAttachedCount = (zero?.attachedNames()?.size ?: 0)
+        val totalAttachedCount = allRacks.sumOf { it.attachedNames().size }
+        val zeroCount = zero?.attachedNames()?.size ?: 0
+        val appCount = appSessionRacks.size
         val statusNote = when {
+            captureEngine.isCapturing.value && p.engineEnabled ->
+                "True IRS Live Capture active (${p.space.label}) — clean single-stage DSP"
             !p.engineEnabled -> "Standby — Engine Paused"
-            zero == null -> "Waiting for audio session attachment"
+            allRacks.isEmpty() -> "Waiting for audio session attachment"
             totalAttachedCount > 0 ->
-                "Live: $totalAttachedCount DSP module(s) on Global Mix + ${appSessionRacks.size} app session(s)"
-            else -> "Session 0 restricted on this ROM — grant DUMP via ADB & play music"
+                "Live: $zeroCount Global DSP + $appCount app session(s)"
+            else -> "Use Live Capture (True IRS) or grant DUMP via ADB"
         }
 
         _runtime.value = EngineRuntimeSnapshot(
             serviceRunning = serviceRunning,
             sessionZeroAttached = totalAttachedCount > 0,
-            dynamicsAvailable = zero?.dynamics != null,
-            equalizerAvailable = zero?.equalizer != null,
-            envReverbAvailable = zero?.envReverb != null,
-            virtualizerAvailable = zero?.virtualizer != null,
-            bassBoostAvailable = zero?.bassBoost != null,
-            presetReverbAvailable = zero?.presetReverb != null,
+            dynamicsAvailable = allRacks.any { it.dynamics != null },
+            equalizerAvailable = allRacks.any { it.equalizer != null },
+            envReverbAvailable = allRacks.any { it.envReverb != null },
+            virtualizerAvailable = allRacks.any { it.virtualizer != null },
+            bassBoostAvailable = allRacks.any { it.bassBoost != null },
+            presetReverbAvailable = allRacks.any { it.presetReverb != null },
             adbScanStatus = lastAdbScanStatus,
             diagnosticLog = zero?.summaryLog().orEmpty(),
             statusNote = statusNote,
@@ -472,30 +557,29 @@ object GlobalAudioEngine {
     private fun startOrbitLoop() {
         orbitJob?.cancel()
         var phase = 0.0
-        var lastApplyTimeMs = 0L
         orbitJob = scope.launch {
             while (isActive) {
                 val p = _params.value
-                val shouldAnimate = p.orbitEnabled && (p.engineEnabled || auditionSynth.isPlaying.value)
-                if (p.orbitMode == OrbitMode.MANUAL) {
-                    _orbitAngleRad.value = Math.toRadians(p.manualAngleDeg.toDouble()).toFloat()
-                } else if (shouldAnimate) {
-                    phase += 0.033 * (2.0 * PI * p.orbitSpeedHz.coerceIn(0.05f, 2.0f))
+                val shouldAnimate = p.orbitEnabled && (
+                    p.engineEnabled ||
+                        auditionSynth.isPlaying.value ||
+                        captureEngine.isCapturing.value
+                    )
+                if (shouldAnimate) {
+                    phase += 0.025 * (2.0 * PI * p.orbitSpeedHz.coerceIn(0.05f, 2.0f))
                     val rawAngle = when (p.orbitMode) {
                         OrbitMode.CIRCULAR -> phase
                         OrbitMode.FIGURE_EIGHT -> sin(phase) * PI
-                        OrbitMode.STADIUM_SWEEP -> sin(phase * 0.85) * (PI * 0.68)
-                        OrbitMode.MANUAL -> Math.toRadians(p.manualAngleDeg.toDouble())
+                        OrbitMode.STADIUM_SWEEP -> sin(phase * 0.85) * (PI * 0.72)
                     }
                     _orbitAngleRad.value = rawAngle.toFloat()
 
-                    val now = System.currentTimeMillis()
-                    if (p.engineEnabled && now - lastApplyTimeMs > 65L) {
-                        applyAllRacks()
-                        lastApplyTimeMs = now
+                    // When system DSP racks are active (and not solely Live Capture), smoothly pan L/R off-main-thread
+                    if (p.engineEnabled && !captureEngine.isCapturing.value) {
+                        applyOrbitAllRacks()
                     }
                 }
-                delay(33L)
+                delay(25L)
             }
         }
     }
