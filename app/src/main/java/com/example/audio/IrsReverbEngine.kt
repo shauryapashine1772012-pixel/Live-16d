@@ -7,13 +7,13 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.sin
-import kotlin.math.sqrt
 import kotlin.math.tanh
 
 /**
  * Shared WAV Impulse Response (IRS) loader for real-time custom convolution reverb.
- * Parses standard PCM 16-bit, 24-bit, or 32-bit float mono/stereo WAV files via
- * Android's zero-permission Document Picker URI.
+ * Parses standard PCM 8/16/24-bit or 32-bit float mono/stereo WAV files via
+ * Android's zero-permission Document Picker URI, using bucket-averaged, L1-normalized
+ * impulse taps so custom IRS files sound smooth and never clip or buzz.
  */
 object CustomIrsStore {
     @Volatile
@@ -57,7 +57,7 @@ object CustomIrsStore {
 
         var audioFormat = 1
         var channels = 1
-        var sampleRate = 44100
+        var sampleRate = 48000
         var bitsPerSample = 16
         var dataOffset = -1
         var dataSize = 0
@@ -67,10 +67,11 @@ object CustomIrsStore {
             val chunkId = String(bytes, pos, 4, Charsets.US_ASCII)
             val chunkSize = readIntLE(bytes, pos + 4)
             pos += 8
+            if (chunkSize < 0) break
             if (chunkId == "fmt " && pos + 16 <= bytes.size) {
                 audioFormat = readShortLE(bytes, pos).toInt() and 0xFFFF
                 channels = readShortLE(bytes, pos + 2).toInt() and 0xFFFF
-                sampleRate = readIntLE(bytes, pos + 4).coerceAtLeast(8000)
+                sampleRate = readIntLE(bytes, pos + 4).coerceIn(8000, 192000)
                 bitsPerSample = readShortLE(bytes, pos + 14).toInt() and 0xFFFF
             } else if (chunkId == "data") {
                 dataOffset = pos
@@ -83,9 +84,11 @@ object CustomIrsStore {
         if (dataOffset < 0 || dataSize <= 0) error("No PCM audio data found in WAV file")
 
         val bytesPerSample = (bitsPerSample / 8).coerceAtLeast(1)
-        val frameSize = bytesPerSample * channels.coerceAtLeast(1)
-        val totalFrames = dataSize / frameSize
-        // Cap kernel length to keep mobile real-time convolution smooth & glitch-free (~190 taps sparse/downsampled)
+        val safeChannels = channels.coerceAtLeast(1)
+        val frameSize = bytesPerSample * safeChannels
+        val totalFrames = (dataSize / frameSize).coerceAtMost(sampleRate * 4)
+        if (totalFrames < 16) error("WAV IRS file has too few audio samples")
+
         val rawL = FloatArray(totalFrames)
         val rawR = FloatArray(totalFrames)
 
@@ -93,36 +96,46 @@ object CustomIrsStore {
         for (i in 0 until totalFrames) {
             val base = dataOffset + i * frameSize
             val sL = decodeSample(bytes, base, audioFormat, bitsPerSample)
-            val sR = if (channels >= 2) decodeSample(bytes, base + bytesPerSample, audioFormat, bitsPerSample) else sL
-            rawL[i] = sL
-            rawR[i] = sR
-            val m = maxOf(abs(sL), abs(sR))
+            val sR = if (safeChannels >= 2) decodeSample(bytes, base + bytesPerSample, audioFormat, bitsPerSample) else sL
+            val cleanL = if (sL.isFinite()) sL.coerceIn(-1f, 1f) else 0f
+            val cleanR = if (sR.isFinite()) sR.coerceIn(-1f, 1f) else 0f
+            rawL[i] = cleanL
+            rawR[i] = cleanR
+            val m = maxOf(abs(cleanL), abs(cleanR))
             if (m > peak) peak = m
         }
 
-        // Extract peak-preserving impulse taps across the WAV duration (~1.1s max) for rich low-CPU real-time convolution
-        val maxDurationSamples = minOf(totalFrames, sampleRate)
-        val tapCount = 128
+        // Smooth windowed averaging + gentle exponential envelope check for noise-free sparse taps
+        val maxDurationSamples = minOf(totalFrames, (sampleRate * 0.9f).toInt().coerceAtLeast(64))
+        val tapCount = 64
         val step = maxOf(1, maxDurationSamples / tapCount)
         val outL = FloatArray(tapCount)
         val outR = FloatArray(tapCount)
-        var energySum = 0f
+        var absSumL = 0f
+        var absSumR = 0f
         for (t in 0 until tapCount) {
             val start = (t * step).coerceAtMost(totalFrames - 1)
             val end = ((t + 1) * step).coerceAtMost(totalFrames)
-            var bestL = 0f
-            var bestR = 0f
+            var sumL = 0f
+            var sumR = 0f
+            var count = 0
             for (k in start until end) {
-                if (abs(rawL[k]) > abs(bestL)) bestL = rawL[k]
-                if (abs(rawR[k]) > abs(bestR)) bestR = rawR[k]
+                sumL += rawL[k]
+                sumR += rawR[k]
+                count++
             }
-            val vL = bestL / peak
-            val vR = bestR / peak
+            val inv = if (count > 0) 1f / (count * peak) else 0f
+            // Smooth decay window keeps custom IRS warm and avoids harsh late clicks
+            val win = (1f - t.toFloat() / tapCount.toFloat()).pow(0.6f)
+            val vL = sumL * inv * win
+            val vR = sumR * inv * win
             outL[t] = vL
             outR[t] = vR
-            energySum += abs(vL) + abs(vR)
+            absSumL += abs(vL)
+            absSumR += abs(vR)
         }
-        val norm = if (energySum > 0.01f) 3.8f / sqrt(energySum) else 1f
+        // Strict L1 normalization prevents clipping/roaring even on dense loud WAV files
+        val norm = 0.92f / maxOf(absSumL, absSumR, 0.25f)
         for (t in 0 until tapCount) {
             outL[t] *= norm
             outR[t] *= norm
@@ -161,24 +174,40 @@ object CustomIrsStore {
 }
 
 /**
- * True Binaural 16D + IRS Convolution / FDN Reverb + Stereo Ping-Pong Echo processor.
- * Used identically by both the Live App Audio Capture engine and the built-in Audition Synth.
+ * Clean, studio-grade Binaural 16D + True IRS FDN / Convolution Reverb + Warm Ping-Pong Echo.
+ *
+ * Key noise-free engineering guarantees:
+ * - True unity-gain Schroeder all-pass diffusers: |H(z)| == 1.0 (zero metallic ringing)
+ * - Auto-normalized comb input drive scaled by (1 - combFb) so Stadium/Cathedral never explode
+ * - Fractional linear-interpolated ITD ear delay (zero zipper crackling)
+ * - Warm low-pass echo feedback damping & DC/sub-rumble high-pass on reverb wet tail
+ * - Optional `wetOnly` mode for Live Capture so external apps never double-play/phase
  */
-class IrsReverbProcessor(private val sampleRate: Int = 44100) {
+class IrsReverbProcessor(private val sampleRate: Int = 48000) {
 
-    // True ITD (Interaural Time Difference) fractional ear delay buffer (~2 ms max)
-    private val itdBufSize = (sampleRate * 0.004f).toInt().coerceAtLeast(128)
+    private val srScale = sampleRate / 44100.0
+
+    // True ITD (Interaural Time Difference) fractional ear delay buffer (~4 ms)
+    private val itdBufSize = (sampleRate * 0.005f).toInt().coerceAtLeast(256)
     private val itdBufL = FloatArray(itdBufSize)
     private val itdBufR = FloatArray(itdBufSize)
     private var itdIdx = 0
 
-    // Head-shadow low-pass filter states (makes sound genuinely go BEHIND your head!)
+    // Head-shadow low-pass filter states (makes sound genuinely go behind the listener's head)
     private var shadowL = 0f
     private var shadowR = 0f
 
-    // Real-time sub-bass low-shelf filter states (~110 Hz) so Sub Bass Depth works in Live IRS & Audition
+    // Sub-bass low-shelf filter states (~105 Hz)
     private var bassLpL = 0f
     private var bassLpR = 0f
+
+    // Warm echo feedback low-pass states (removes harsh hiss on repeats)
+    private var echoLpL = 0f
+    private var echoLpR = 0f
+
+    // High-pass DC/rumble blocker on reverb wet output (~95 Hz)
+    private var revHpLpL = 0f
+    private var revHpLpR = 0f
 
     // Ping-pong stereo echo delay line (1.35s)
     private val maxEchoSamples = (sampleRate * 1.35f).toInt()
@@ -192,40 +221,60 @@ class IrsReverbProcessor(private val sampleRate: Int = 44100) {
     private val preDelayR = FloatArray(maxPreDelay)
     private var preIdx = 0
 
-    // Early reflections FIR buffer (120ms) for authentic Small / Medium / Large / Hall acoustics
-    private val erBufSize = (sampleRate * 0.16f).toInt()
+    // Early reflections FIR buffer (180 ms)
+    private val erBufSize = (sampleRate * 0.18f).toInt()
     private val erBuf = FloatArray(erBufSize)
     private var erIdx = 0
 
-    // Custom WAV IRS sparse convolution ring buffer (~1.1s)
-    private val convBufSize = (sampleRate * 1.15f).toInt()
+    // Custom WAV IRS convolution ring buffer (~1.0s)
+    private val convBufSize = (sampleRate * 1.05f).toInt()
     private val convBufL = FloatArray(convBufSize)
     private val convBufR = FloatArray(convBufSize)
     private var convIdx = 0
 
-    // 8-comb stereo FDN Reverb Bank + 4 all-pass diffusers
-    private val combSizesL = intArrayOf(1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617)
-    private val combSizesR = intArrayOf(1139, 1211, 1300, 1379, 1445, 1514, 1580, 1640)
-    private val combsL = Array(combSizesL.size) { FloatArray(combSizesL[it]) }
-    private val combsR = Array(combSizesR.size) { FloatArray(combSizesR[it]) }
-    private val combPosL = IntArray(combSizesL.size)
-    private val combPosR = IntArray(combSizesR.size)
-    private val combStoreL = FloatArray(combSizesL.size)
-    private val combStoreR = FloatArray(combSizesR.size)
+    // 8-comb stereo FDN Reverb Bank scaled cleanly to the active sampleRate
+    private val baseCombL = intArrayOf(1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617)
+    private val baseCombR = intArrayOf(1139, 1211, 1300, 1379, 1445, 1514, 1580, 1640)
+    private val combsL = Array(baseCombL.size) { FloatArray((baseCombL[it] * srScale).toInt().coerceAtLeast(64)) }
+    private val combsR = Array(baseCombR.size) { FloatArray((baseCombR[it] * srScale).toInt().coerceAtLeast(64)) }
+    private val combPosL = IntArray(baseCombL.size)
+    private val combPosR = IntArray(baseCombR.size)
+    private val combStoreL = FloatArray(baseCombL.size)
+    private val combStoreR = FloatArray(baseCombR.size)
 
-    private val apSizesL = intArrayOf(225, 341, 441, 556)
-    private val apSizesR = intArrayOf(248, 364, 464, 579)
-    private val apL = Array(apSizesL.size) { FloatArray(apSizesL[it]) }
-    private val apR = Array(apSizesR.size) { FloatArray(apSizesR[it]) }
-    private val apPosL = IntArray(apSizesL.size)
-    private val apPosR = IntArray(apSizesR.size)
+    // 4 unity-gain Schroeder all-pass diffusers scaled to sampleRate
+    private val baseApL = intArrayOf(225, 341, 441, 556)
+    private val baseApR = intArrayOf(248, 364, 464, 579)
+    private val apL = Array(baseApL.size) { FloatArray((baseApL[it] * srScale).toInt().coerceAtLeast(32)) }
+    private val apR = Array(baseApR.size) { FloatArray((baseApR[it] * srScale).toInt().coerceAtLeast(32)) }
+    private val apPosL = IntArray(baseApL.size)
+    private val apPosR = IntArray(baseApR.size)
 
-    // Smooth parameter interpolation state to eliminate zipper noise
+    // Smooth parameter interpolation states (prevents zipper ticks)
     private var smoothPan = 0f
     private var smoothRear = 0f
+    private var smoothItd = 0f
+
+    private fun readItdLinear(buf: FloatArray, writeIdx: Int, delaySamples: Float): Float {
+        var rIdx = writeIdx - delaySamples
+        while (rIdx < 0f) rIdx += itdBufSize.toFloat()
+        val i0 = rIdx.toInt() % itdBufSize
+        val i1 = (i0 + 1) % itdBufSize
+        val frac = rIdx - rIdx.toInt()
+        return buf[i0] + (buf[i1] - buf[i0]) * frac
+    }
+
+    private fun softLimit(x: Float): Float {
+        if (!x.isFinite()) return 0f
+        val ax = abs(x)
+        if (ax <= 0.72f) return x
+        return tanh((x * 0.92f).toDouble()).toFloat()
+    }
 
     /**
-     * Processes stereo PCM buffers in-place for crisp, zero-allocation 16D + IRS audio.
+     * Processes stereo PCM buffers in-place.
+     * @param wetOnly When true (used by Live Capture), outputs ONLY the pure IRS Reverb + Echo
+     *                tail so the original playing app is never doubled or phase-canceled.
      */
     fun processStereoBuffer(
         inOutL: FloatArray,
@@ -233,6 +282,7 @@ class IrsReverbProcessor(private val sampleRate: Int = 44100) {
         frames: Int,
         params: AudioDspParams,
         orbitAngleRad: Float,
+        wetOnly: Boolean = false,
     ): Float {
         val depth = if (params.orbitEnabled) params.orbitDepth.coerceIn(0f, 1f) else 0f
         val targetPan = sin(orbitAngleRad.toDouble()).toFloat() * depth // -1 left .. +1 right
@@ -241,7 +291,7 @@ class IrsReverbProcessor(private val sampleRate: Int = 44100) {
         val echoDelaySamples = ((params.echoDelayMs / 1000f) * sampleRate)
             .toInt()
             .coerceIn(1, maxEchoSamples - 1)
-        val echoFb = if (params.echoEnabled) params.echoFeedback.coerceIn(0f, 0.90f) else 0f
+        val echoFb = if (params.echoEnabled) (params.echoFeedback * 0.78f).coerceIn(0f, 0.76f) else 0f
         val echoWet = if (params.echoEnabled) params.echoMix.coerceIn(0f, 1f) else 0f
         val pingPong = params.echoPingPong.coerceIn(0f, 1f)
 
@@ -249,126 +299,140 @@ class IrsReverbProcessor(private val sampleRate: Int = 44100) {
             .toInt()
             .coerceIn(1, maxPreDelay - 1)
 
-        // Tune comb delay feedback directly to RT60 decayTimeMs
+        // Calibrate comb feedback strictly to RT60 decayTimeMs with safe stability ceiling
         val spaceScale = when (params.space) {
             AcousticSpace.SMALL -> 0.55f
-            AcousticSpace.MEDIUM -> 0.85f
-            AcousticSpace.LARGE -> 1.15f
-            AcousticSpace.HALL -> 1.38f
-            AcousticSpace.STADIUM -> 1.65f
-            AcousticSpace.CATHEDRAL -> 1.85f
-            AcousticSpace.CUSTOM_IRS -> 1.10f
-        }
-        val avgCombSec = (1380f * spaceScale) / sampleRate.toFloat()
-        val decaySec = (params.decayTimeMs / 1000f).coerceIn(0.15f, 20f)
-        val combFbBase = (10.0.pow((-3.0 * avgCombSec / decaySec))).toFloat()
-        val combFb = (combFbBase + params.roomDensity * 0.04f * (1f - combFbBase)).coerceIn(0.28f, 0.968f)
-        val damp = (1.12f - params.hfDampingRatio * 0.44f).coerceIn(0.08f, 0.84f)
-        val apGain = (0.38f + params.diffusion * 0.30f).coerceIn(0.2f, 0.68f)
-        val reverbWet = (params.stadiumMix * 0.66f + params.roomLevel * 0.38f).coerceIn(0f, 1.0f)
-
-        // Early reflection tap timings scaled by Small / Med / Large / Hall / Stadium
-        val erScale = when (params.space) {
-            AcousticSpace.SMALL -> 0.32f
-            AcousticSpace.MEDIUM -> 0.62f
-            AcousticSpace.LARGE -> 0.95f
+            AcousticSpace.MEDIUM -> 0.80f
+            AcousticSpace.LARGE -> 1.05f
             AcousticSpace.HALL -> 1.25f
-            AcousticSpace.STADIUM -> 1.85f
-            AcousticSpace.CATHEDRAL -> 2.15f
-            AcousticSpace.CUSTOM_IRS -> 1.0f
+            AcousticSpace.STADIUM -> 1.50f
+            AcousticSpace.CATHEDRAL -> 1.65f
+            AcousticSpace.CUSTOM_IRS -> 1.05f
+        }
+        val avgCombSec = (1380f * srScale.toFloat() * spaceScale) / sampleRate.toFloat()
+        val decaySec = (params.decayTimeMs / 1000f).coerceIn(0.18f, 16f)
+        val combFbBase = (10.0.pow((-3.0 * avgCombSec / decaySec))).toFloat()
+        val combFb = (combFbBase + params.roomDensity * 0.025f * (1f - combFbBase)).coerceIn(0.25f, 0.935f)
+        // Auto-normalize comb input gain so loud Stadium/Cathedral tails NEVER clip or roar
+        val combInputGain = ((1f - combFb).coerceIn(0.065f, 0.50f) * 1.65f)
+        val damp = (0.72f - (params.hfDampingRatio - 0.5f) * 0.28f).coerceIn(0.18f, 0.78f)
+        val apGain = (0.42f + params.diffusion * 0.16f).coerceIn(0.35f, 0.58f)
+        val reverbWet = (params.stadiumMix * 0.62f + params.roomLevel * 0.34f).coerceIn(0f, 0.95f)
+
+        // Early reflection tap timings scaled by Small / Med / Large / Hall / Stadium / Cathedral
+        val erScale = when (params.space) {
+            AcousticSpace.SMALL -> 0.30f
+            AcousticSpace.MEDIUM -> 0.58f
+            AcousticSpace.LARGE -> 0.90f
+            AcousticSpace.HALL -> 1.22f
+            AcousticSpace.STADIUM -> 1.70f
+            AcousticSpace.CATHEDRAL -> 1.95f
+            AcousticSpace.CUSTOM_IRS -> 0.95f
         }
         val erTap1 = ((sampleRate * 0.009f * erScale).toInt()).coerceIn(1, erBufSize - 1)
         val erTap2 = ((sampleRate * 0.017f * erScale).toInt()).coerceIn(1, erBufSize - 1)
         val erTap3 = ((sampleRate * 0.029f * erScale).toInt()).coerceIn(1, erBufSize - 1)
         val erTap4 = ((sampleRate * 0.043f * erScale).toInt()).coerceIn(1, erBufSize - 1)
-        val erLevel = params.earlyReflections * (0.28f + params.roomLevel * 0.40f)
+        val erLevel = params.earlyReflections * (0.20f + params.roomLevel * 0.26f)
 
-        val useCustomWav = params.space == AcousticSpace.CUSTOM_IRS && CustomIrsStore.kernelL.isNotEmpty()
         val kL = CustomIrsStore.kernelL
         val kR = CustomIrsStore.kernelR
-        val convStride = if (kL.isNotEmpty()) maxOf(1, (sampleRate * 0.95f / kL.size).toInt()) else 1
+        val useCustomWav = params.space == AcousticSpace.CUSTOM_IRS && kL.isNotEmpty()
+        val convStride = if (kL.isNotEmpty()) maxOf(1, (sampleRate * 0.78f / kL.size).toInt()) else 1
 
-        val bassDrive = params.bassBoost.coerceIn(0f, 1f) * 1.15f
-        val bassAlpha = (2.0 * PI * 110.0 / sampleRate).toFloat().coerceIn(0.005f, 0.08f)
+        val bassDrive = if (wetOnly) 0f else params.bassBoost.coerceIn(0f, 1f) * 0.52f
+        val bassAlpha = (2.0 * PI * 105.0 / sampleRate).toFloat().coerceIn(0.005f, 0.06f)
+        val revHpAlpha = (2.0 * PI * 95.0 / sampleRate).toFloat().coerceIn(0.005f, 0.06f)
 
         var peak = 0f
         for (i in 0 until frames) {
-            smoothPan += (targetPan - smoothPan) * 0.0038f
-            smoothRear += (targetRear - smoothRear) * 0.0038f
+            smoothPan += (targetPan - smoothPan) * 0.0032f
+            smoothRear += (targetRear - smoothRear) * 0.0032f
+            val targetItd = abs(smoothPan) * 0.00062f * sampleRate
+            smoothItd += (targetItd - smoothItd) * 0.0045f
 
-            val rawL = inOutL[i]
-            val rawR = inOutR[i]
+            val rawL = inOutL[i].let { if (it.isFinite()) it.coerceIn(-1f, 1f) else 0f }
+            val rawR = inOutR[i].let { if (it.isFinite()) it.coerceIn(-1f, 1f) else 0f }
 
-            // Real sub-bass enhancement (~110Hz shelf)
-            bassLpL += (rawL - bassLpL) * bassAlpha
-            bassLpR += (rawR - bassLpR) * bassAlpha
-            val dryL = rawL + bassLpL * bassDrive
-            val dryR = rawR + bassLpR * bassDrive
+            // Clean input headroom (prevents internal saturation on loud mastered music)
+            val safeL = rawL * 0.72f
+            val safeR = rawR * 0.72f
 
-            // Preserve original stereo image near front/center while cleanly focusing & orbiting left-right
+            // Gentle noise gate for the reverb/echo feed only during near-silence
+            val mag = maxOf(abs(safeL), abs(safeR))
+            val feedGate = if (mag < 0.0012f) 0f else 1f
+
+            // Compute spatialized dry voice (used in full mode, e.g., Hear 16D audition)
+            bassLpL += (safeL - bassLpL) * bassAlpha
+            bassLpR += (safeR - bassLpR) * bassAlpha
+            val dryL = safeL + bassLpL * bassDrive
+            val dryR = safeR + bassLpR * bassDrive
+
             val mono = (dryL + dryR) * 0.5f
-            val sideKeep = (1f - abs(smoothPan) * 0.65f) * (0.55f + params.spatialWidth * 0.45f)
+            val sideKeep = (1f - abs(smoothPan) * 0.60f) * (0.55f + params.spatialWidth * 0.45f)
             val srcL = mono + (dryL - mono) * sideKeep
             val srcR = mono + (dryR - mono) * sideKeep
 
-            // Equal-power stereo panning
             val panAngle = ((smoothPan + 1f) * 0.25f * PI)
             val gainL = cos(panAngle).toFloat()
             val gainR = sin(panAngle).toFloat()
 
-            // True Interaural Time Difference (up to 0.70ms ear offset)
-            val itdSamples = (abs(smoothPan) * 0.00070f * sampleRate).toInt().coerceIn(0, itdBufSize - 1)
+            // Fractional ITD ear offset — silky smooth, ZERO integer jump clicks
             itdBufL[itdIdx] = srcL * gainL
             itdBufR[itdIdx] = srcR * gainR
-            val delayedIdx = (itdIdx - itdSamples + itdBufSize) % itdBufSize
-            var spL = if (smoothPan > 0f) itdBufL[delayedIdx] else itdBufL[itdIdx]
-            var spR = if (smoothPan < 0f) itdBufR[delayedIdx] else itdBufR[itdIdx]
+            val spL0 = if (smoothPan > 0f) readItdLinear(itdBufL, itdIdx, smoothItd) else itdBufL[itdIdx]
+            val spR0 = if (smoothPan < 0f) readItdLinear(itdBufR, itdIdx, smoothItd) else itdBufR[itdIdx]
             itdIdx = (itdIdx + 1) % itdBufSize
 
-            // Head-shadow low-pass filter when sound goes behind the listener's head
-            val lpCoeff = (0.14f + (1f - smoothRear) * 0.86f).coerceIn(0.14f, 1.0f)
-            shadowL += (spL - shadowL) * lpCoeff
-            shadowR += (spR - shadowR) * lpCoeff
-            val distGain = 1.0f - smoothRear * 0.20f
-            spL = shadowL * distGain * 1.25f
-            spR = shadowR * distGain * 1.25f
+            val lpCoeff = (0.18f + (1f - smoothRear) * 0.82f).coerceIn(0.18f, 1.0f)
+            shadowL += (spL0 - shadowL) * lpCoeff
+            shadowR += (spR0 - shadowR) * lpCoeff
+            val distGain = 1.0f - smoothRear * 0.16f
+            val spL = shadowL * distGain
+            val spR = shadowR * distGain
 
-            // Ping-pong stereo echo delay line
+            // Warm filtered ping-pong echo delay line
             val readEchoIdx = (echoIdx - echoDelaySamples + maxEchoSamples) % maxEchoSamples
             val dL = echoL[readEchoIdx]
             val dR = echoR[readEchoIdx]
-            echoL[echoIdx] = tanh((spL + (dL * (1f - pingPong) + dR * pingPong) * echoFb).toDouble()).toFloat()
-            echoR[echoIdx] = tanh((spR + (dR * (1f - pingPong) + dL * pingPong) * echoFb).toDouble()).toFloat()
+            // Soft low-pass filter on echo feedback for warm, hiss-free repeats
+            echoLpL += (dL - echoLpL) * 0.34f
+            echoLpR += (dR - echoLpR) * 0.34f
+            val echoFeedL = (if (wetOnly) safeL else spL) * feedGate
+            val echoFeedR = (if (wetOnly) safeR else spR) * feedGate
+            echoL[echoIdx] = softLimit(echoFeedL + (echoLpL * (1f - pingPong) + echoLpR * pingPong) * echoFb)
+            echoR[echoIdx] = softLimit(echoFeedR + (echoLpR * (1f - pingPong) + echoLpL * pingPong) * echoFb)
             echoIdx = (echoIdx + 1) % maxEchoSamples
 
-            val withEchoL = spL + dL * echoWet * 0.82f
-            val withEchoR = spR + dR * echoWet * 0.82f
+            val echoOutL = dL * echoWet * 0.56f
+            val echoOutR = dR * echoWet * 0.56f
 
-            // Early reflections FIR for authentic Small/Med/Large room sense
-            erBuf[erIdx] = (withEchoL + withEchoR) * 0.5f
+            // Early reflections FIR for authentic Small/Med/Large room feel
+            val erIn = ((if (wetOnly) (safeL + safeR) else (spL + spR)) * 0.5f * feedGate) + (echoOutL + echoOutR) * 0.25f
+            erBuf[erIdx] = erIn
             val erL = (
                 erBuf[(erIdx - erTap1 + erBufSize) % erBufSize] * 0.50f +
-                    erBuf[(erIdx - erTap3 + erBufSize) % erBufSize] * 0.34f
+                    erBuf[(erIdx - erTap3 + erBufSize) % erBufSize] * 0.32f
                 ) * erLevel
             val erR = (
                 erBuf[(erIdx - erTap2 + erBufSize) % erBufSize] * 0.48f +
-                    erBuf[(erIdx - erTap4 + erBufSize) % erBufSize] * 0.32f
+                    erBuf[(erIdx - erTap4 + erBufSize) % erBufSize] * 0.30f
                 ) * erLevel
             erIdx = (erIdx + 1) % erBufSize
 
-            // Pre-delay feed
+            // Pre-delay feed into reverb bank
             val readPreIdx = (preIdx - preDelaySamples + maxPreDelay) % maxPreDelay
             val revInL = preDelayL[readPreIdx]
             val revInR = preDelayR[readPreIdx]
-            preDelayL[preIdx] = withEchoL
-            preDelayR[preIdx] = withEchoR
+            preDelayL[preIdx] = (if (wetOnly) safeL else spL) * feedGate + echoOutL * 0.38f
+            preDelayR[preIdx] = (if (wetOnly) safeR else spR) * feedGate + echoOutR * 0.38f
             preIdx = (preIdx + 1) % maxPreDelay
 
             var wetL = 0f
             var wetR = 0f
 
             if (useCustomWav) {
-                // Real-time sparse stereo convolution with user's imported .wav IRS!
+                // Smooth normalized sparse stereo convolution + subtle FDN bed so custom .wav IRS feels seamless
                 convBufL[convIdx] = revInL
                 convBufR[convIdx] = revInR
                 var accL = 0f
@@ -379,54 +443,70 @@ class IrsReverbProcessor(private val sampleRate: Int = 44100) {
                     accR += convBufR[tapIdx] * kR[t]
                 }
                 convIdx = (convIdx + 1) % convBufSize
-                wetL = accL * 0.55f + erL
-                wetR = accR * 0.55f + erR
+                wetL = accL * 0.85f + erL * 0.55f
+                wetR = accR * 0.85f + erR * 0.55f
             } else {
-                // Rich 8-comb + 4-allpass stereo FDN reverb matching Small/Med/Large/Hall/Stadium/Cathedral IRS
-                val revMonoIn = (revInL + revInR) * 0.28f
+                // Normalized 8-comb stereo FDN bank + 4 true unity-gain Schroeder all-pass diffusers
+                val revMonoIn = (revInL + revInR) * 0.5f * combInputGain
                 for (c in combsL.indices) {
                     val pL = combPosL[c]
                     val oL = combsL[c][pL]
-                    combStoreL[c] = oL * (1f - damp) + combStoreL[c] * damp
+                    combStoreL[c] = (oL * (1f - damp) + combStoreL[c] * damp).let { if (abs(it) < 1e-6f) 0f else it }
                     combsL[c][pL] = revMonoIn + combStoreL[c] * combFb
                     combPosL[c] = (pL + 1) % combsL[c].size
                     wetL += oL
 
                     val pR = combPosR[c]
                     val oR = combsR[c][pR]
-                    combStoreR[c] = oR * (1f - damp) + combStoreR[c] * damp
+                    combStoreR[c] = (oR * (1f - damp) + combStoreR[c] * damp).let { if (abs(it) < 1e-6f) 0f else it }
                     combsR[c][pR] = revMonoIn + combStoreR[c] * combFb
                     combPosR[c] = (pR + 1) % combsR[c].size
                     wetR += oR
                 }
-                wetL = (wetL / combsL.size) + erL * 0.45f
-                wetR = (wetR / combsR.size) + erR * 0.45f
-
-                for (a in apL.indices) {
-                    val pL = apPosL[a]
-                    val bL = apL[a][pL]
-                    val oL = -wetL + bL
-                    apL[a][pL] = wetL + bL * apGain
-                    apPosL[a] = (pL + 1) % apL[a].size
-                    wetL = oL
-
-                    val pR = apPosR[a]
-                    val bR = apR[a][pR]
-                    val oR = -wetR + bR
-                    apR[a][pR] = wetR + bR * apGain
-                    apPosR[a] = (pR + 1) % apR[a].size
-                    wetR = oR
-                }
+                wetL = (wetL / combsL.size) + erL * 0.52f
+                wetR = (wetR / combsR.size) + erR * 0.52f
             }
+
+            // True unity-gain Schroeder all-pass diffusion (|H(z)| == 1.0 -> zero metallic shriek!)
+            for (a in apL.indices) {
+                val pL = apPosL[a]
+                val bL = apL[a][pL]
+                val oL = -apGain * wetL + bL
+                apL[a][pL] = wetL + apGain * oL
+                apPosL[a] = (pL + 1) % apL[a].size
+                wetL = oL
+
+                val pR = apPosR[a]
+                val bR = apR[a][pR]
+                val oR = -apGain * wetR + bR
+                apR[a][pR] = wetR + apGain * oR
+                apPosR[a] = (pR + 1) % apR[a].size
+                wetR = oR
+            }
+
+            // High-pass DC & sub-rumble filter on the reverb wet tail for crystal-clear clarity
+            revHpLpL += (wetL - revHpLpL) * revHpAlpha
+            revHpLpR += (wetR - revHpLpR) * revHpAlpha
+            wetL -= revHpLpL
+            wetR -= revHpLpR
 
             // Mid/Side spatial width enhancer
             val mid = (wetL + wetR) * 0.5f
-            val side = (wetL - wetR) * 0.5f * (0.45f + params.spatialWidth * 1.1f)
+            val side = (wetL - wetR) * 0.5f * (0.45f + params.spatialWidth * 0.85f)
             val spreadL = mid + side
             val spreadR = mid - side
 
-            val outL = tanh(((withEchoL * (1f - reverbWet * 0.35f)) + spreadL * reverbWet * 1.55f).toDouble()).toFloat()
-            val outR = tanh(((withEchoR * (1f - reverbWet * 0.35f)) + spreadR * reverbWet * 1.55f).toDouble()).toFloat()
+            val outL: Float
+            val outR: Float
+            if (wetOnly) {
+                // Pure Wet IRS + Echo layer riding cleanly underneath the original playing app!
+                outL = softLimit(echoOutL * 0.72f + spreadL * reverbWet * 0.72f)
+                outR = softLimit(echoOutR * 0.72f + spreadR * reverbWet * 0.72f)
+            } else {
+                // Full 16D + Bass + Echo + IRS mix (Hear 16D audition synth)
+                outL = softLimit(spL + echoOutL * 0.82f + spreadL * reverbWet * 0.88f)
+                outR = softLimit(spR + echoOutR * 0.82f + spreadR * reverbWet * 0.88f)
+            }
 
             inOutL[i] = outL
             inOutR[i] = outR

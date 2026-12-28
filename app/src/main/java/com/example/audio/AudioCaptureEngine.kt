@@ -20,14 +20,16 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * Real-time internal audio capture + IRS Reverb + Binaural 16D processor (Android 10+ / API 29+).
- * Captures playback PCM from external apps (YouTube, Chrome, music players, games — excluding
- * Live 16D's own UID to prevent feedback), runs it through [IrsReverbProcessor] for genuine
- * Small/Medium/Large/Hall/Stadium/Cathedral/Custom .wav IRS convolution reverb and smooth
- * ITD + head-shadow 16D orbiting, and writes directly to a low-latency stereo AudioTrack.
+ * Clean, zero-feedback real-time internal audio capture + True IRS Reverb + Ping-Pong Echo engine
+ * (Android 10+ / API 29+).
  *
- * Note: Android OS blocks DRM-protected streams (e.g., certain Netflix/Spotify tracks) from
- * AudioPlaybackCapture; those apps automatically continue receiving the system DSP rack.
+ * Anti-noise / anti-feedback architecture:
+ * - Uses Android's native 48 kHz HAL mixer sample rate (falling back to 44.1 kHz if needed) so
+ *   AudioFlinger doesn't introduce harsh real-time resampling hiss.
+ * - Marks the output AudioTrack with ALLOW_CAPTURE_BY_NONE + excludeUid(myUid()) so even OEM ROMs
+ *   that ignore excludeUid can never create a screaming feedback loop.
+ * - Runs [IrsReverbProcessor] in clean `wetOnly = true` mode so the source app plays natively with
+ *   16D DynamicsProcessing panning while Live Capture adds pure, phase-free IRS reverb & echo.
  */
 class AudioCaptureEngine(
     private val getParams: () -> AudioDspParams,
@@ -36,6 +38,8 @@ class AudioCaptureEngine(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var captureJob: Job? = null
     private var activeProjection: MediaProjection? = null
+    @Volatile
+    private var activeRecorder: AudioRecord? = null
 
     private val _isCapturing = MutableStateFlow(false)
     val isCapturing: StateFlow<Boolean> = _isCapturing.asStateFlow()
@@ -58,7 +62,7 @@ class AudioCaptureEngine(
         stopCapture()
         activeProjection = mediaProjection
         _isCapturing.value = true
-        _captureStatus.value = "Starting Live Capture (True IRS)..."
+        _captureStatus.value = "Starting clean True IRS..."
 
         captureJob = scope.launch {
             runCaptureLoop(mediaProjection)
@@ -67,8 +71,10 @@ class AudioCaptureEngine(
 
     fun stopCapture() {
         _isCapturing.value = false
+        runCatching { activeRecorder?.stop() }
         captureJob?.cancel()
         captureJob = null
+        activeRecorder = null
         runCatching { activeProjection?.stop() }
         activeProjection = null
         _captureLevel.value = 0f
@@ -79,7 +85,8 @@ class AudioCaptureEngine(
     private fun runCaptureLoop(projection: MediaProjection) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
 
-        val sampleRate = 44100
+        // Prefer 48 kHz native Android mixer rate to eliminate resampling static/crackling
+        val sampleRate = chooseSupportedSampleRate()
         val framesPerBuffer = 512
         val minRecBuf = AudioRecord.getMinBufferSize(
             sampleRate,
@@ -128,14 +135,16 @@ class AudioCaptureEngine(
             return
         }
 
+        // OS-level anti-feedback flag: guarantees our reverb output can NEVER be recaptured
+        val outAttrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+            .setAllowedCapturePolicy(AudioAttributes.ALLOW_CAPTURE_BY_NONE)
+            .build()
+
         val player = runCatching {
             AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                        .build()
-                )
+                .setAudioAttributes(outAttrs)
                 .setAudioFormat(
                     AudioFormat.Builder()
                         .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
@@ -160,19 +169,20 @@ class AudioCaptureEngine(
         val outPcm = ShortArray(framesPerBuffer * 2)
         val bufL = FloatArray(framesPerBuffer)
         val bufR = FloatArray(framesPerBuffer)
-
         var silentBuffers = 0
 
         try {
+            activeRecorder = recorder
             recorder.startRecording()
             player.play()
-            _captureStatus.value = "Live IRS active — listening to media"
+            _captureStatus.value = "True IRS ON (${sampleRate / 1000} kHz clean wet-only)"
 
             while (scope.isActive && _isCapturing.value) {
-                val shortsRead = recorder.read(inPcm, 0, inPcm.size)
-                if (shortsRead <= 0) continue
+                val shortsRead = recorder.read(inPcm, 0, inPcm.size, AudioRecord.READ_BLOCKING)
+                if (shortsRead <= 1) continue
 
-                val frames = shortsRead / 2
+                // Always align strictly to complete L/R stereo frames to avoid channel swap static
+                val frames = (shortsRead / 2).coerceAtMost(framesPerBuffer)
                 var inputPeak = 0f
                 for (i in 0 until frames) {
                     val l = inPcm[i * 2] / 32768f
@@ -185,32 +195,36 @@ class AudioCaptureEngine(
 
                 if (inputPeak < 0.002f) {
                     silentBuffers++
-                    if (silentBuffers == 120) {
-                        _captureStatus.value = "Listening (play non-DRM audio to process)"
+                    if (silentBuffers == 140) {
+                        _captureStatus.value = "True IRS ready (play music to hear reverb)"
                     }
                 } else {
-                    if (silentBuffers >= 120) {
-                        _captureStatus.value = "Live IRS active — processing audio"
+                    if (silentBuffers >= 140) {
+                        _captureStatus.value = "True IRS ON (${sampleRate / 1000} kHz clean wet-only)"
                     }
                     silentBuffers = 0
                 }
 
                 val p = getParams()
                 val peak = if (p.engineEnabled) {
+                    // Clean Wet-Only IRS mode eliminates dry-signal doubling & phasing noise!
                     processor.processStereoBuffer(
                         inOutL = bufL,
                         inOutR = bufR,
                         frames = frames,
                         params = p,
                         orbitAngleRad = getOrbitAngleRad(),
+                        wetOnly = true,
                     )
                 } else {
-                    inputPeak
+                    bufL.fill(0f, 0, frames)
+                    bufR.fill(0f, 0, frames)
+                    0f
                 }
 
                 for (i in 0 until frames) {
-                    outPcm[i * 2] = (bufL[i] * 32000f).toInt().coerceIn(-32767, 32767).toShort()
-                    outPcm[i * 2 + 1] = (bufR[i] * 32000f).toInt().coerceIn(-32767, 32767).toShort()
+                    outPcm[i * 2] = (bufL[i] * 28000f).toInt().coerceIn(-32000, 32000).toShort()
+                    outPcm[i * 2 + 1] = (bufR[i] * 28000f).toInt().coerceIn(-32000, 32000).toShort()
                 }
                 player.write(outPcm, 0, frames * 2)
                 _captureLevel.value = peak
@@ -218,6 +232,7 @@ class AudioCaptureEngine(
         } catch (e: Throwable) {
             _captureStatus.value = "Capture stopped: ${e.javaClass.simpleName}"
         } finally {
+            if (activeRecorder === recorder) activeRecorder = null
             runCatching { recorder.stop() }
             runCatching { recorder.release() }
             runCatching { player.stop() }
@@ -225,5 +240,18 @@ class AudioCaptureEngine(
             _captureLevel.value = 0f
             _isCapturing.value = false
         }
+    }
+
+    private fun chooseSupportedSampleRate(): Int {
+        val candidates = intArrayOf(48000, 44100)
+        for (sr in candidates) {
+            val minSize = AudioRecord.getMinBufferSize(
+                sr,
+                AudioFormat.CHANNEL_IN_STEREO,
+                AudioFormat.ENCODING_PCM_16BIT,
+            )
+            if (minSize > 0) return sr
+        }
+        return 44100
     }
 }

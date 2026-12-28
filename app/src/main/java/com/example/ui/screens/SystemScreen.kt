@@ -25,10 +25,12 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -46,12 +48,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.res.painterResource
+import coil.compose.AsyncImage
+import com.example.R
 import com.example.audio.AdbCommandItem
 import com.example.audio.PermissionStatusItem
 import com.example.ui.HexaUiState
 import com.example.ui.components.StatusPillBadge
 import com.example.ui.components.StudioSectionCard
 import com.example.ui.components.StudioSectionHeader
+import com.example.ui.components.StudioSliderRow
 import com.example.ui.theme.CoralAlert
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.EmeraldActive
@@ -69,6 +77,9 @@ fun SystemScreen(
     onToggleAutoStartBoot: (Boolean) -> Unit,
     onToggleKeepAlive: (Boolean) -> Unit,
     onStopService: () -> Unit,
+    onPickWallpaper: () -> Unit,
+    onResetWallpaper: () -> Unit,
+    onWallpaperDimChange: (Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val diag = state.diagnostics
@@ -111,6 +122,114 @@ fun SystemScreen(
                     Spacer(modifier = Modifier.width(4.dp))
                     Text("Scan", style = MaterialTheme.typography.labelLarge)
                 }
+            }
+        }
+
+        // Look & Feel — Custom Wallpaper Card
+        item {
+            val hasCustom = state.customWallpaperPath.isNotBlank() &&
+                java.io.File(state.customWallpaperPath).exists()
+            val previewModel: Any = if (hasCustom) {
+                java.io.File(state.customWallpaperPath)
+            } else {
+                R.drawable.img_aesthetic_wallpaper_1798421395122
+            }
+            val fallbackPainter = if (LocalInspectionMode.current) {
+                painterResource(R.drawable.img_aesthetic_wallpaper_1798421395122)
+            } else null
+
+            StudioSectionCard(
+                modifier = Modifier.widthIn(max = 640.dp),
+                accentBorder = ElectricCyan,
+            ) {
+                StudioSectionHeader(
+                    icon = Icons.Rounded.Wallpaper,
+                    title = "Look & Feel",
+                    subtitle = if (hasCustom) "Custom gallery wallpaper active" else "Default Velvet Dusk silk wallpaper",
+                    accentColor = ElectricCyan,
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Surface(
+                        modifier = Modifier.size(width = 62.dp, height = 84.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.55f)),
+                    ) {
+                        AsyncImage(
+                            model = previewModel,
+                            contentDescription = "Current wallpaper preview",
+                            placeholder = fallbackPainter,
+                            error = fallbackPainter,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = onPickWallpaper,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("choose_wallpaper_button"),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.65f)),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Wallpaper,
+                                contentDescription = null,
+                                tint = ElectricCyan,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Choose Wallpaper",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        if (hasCustom) {
+                            OutlinedButton(
+                                onClick = onResetWallpaper,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("reset_wallpaper_button"),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, StadiumViolet.copy(alpha = 0.55f)),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.RestartAlt,
+                                    contentDescription = null,
+                                    tint = StadiumViolet,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Use Default Silk",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = StadiumViolet,
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                StudioSliderRow(
+                    label = "Wallpaper Dim",
+                    valueText = "${(state.wallpaperDim * 100).toInt()}%",
+                    value = state.wallpaperDim,
+                    valueRange = 0.15f..0.85f,
+                    onValueChange = onWallpaperDimChange,
+                    accentColor = ElectricCyan,
+                    testTag = "slider_wallpaper_dim",
+                )
             }
         }
 

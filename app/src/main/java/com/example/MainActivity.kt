@@ -14,6 +14,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
@@ -201,6 +202,14 @@ fun Hexa16DApp(viewModel: HexaViewModel) {
         }
     }
 
+    val wallpaperPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.setCustomWallpaperUri(uri)
+        }
+    }
+
     LaunchedEffect(state.toastMessage) {
         val msg = state.toastMessage ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(msg)
@@ -212,25 +221,8 @@ fun Hexa16DApp(viewModel: HexaViewModel) {
         viewModel.selectTab(NavTab.STAGE)
     }
 
-    val requestNotifAndToggleEngine: () -> Unit = {
-        if (!state.params.engineEnabled &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            !state.diagnostics.postNotificationsGranted
-        ) {
-            notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
-        viewModel.toggleGlobalEngine()
-    }
-
-    val toggleLiveCapture: () -> Unit = {
-        if (state.isCaptureActive) {
-            viewModel.stopLiveCapture()
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                !state.diagnostics.postNotificationsGranted
-            ) {
-                notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
+    val launchTrueIrsFlow: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val hasRecordAudio = ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.RECORD_AUDIO,
@@ -246,12 +238,57 @@ fun Hexa16DApp(viewModel: HexaViewModel) {
         }
     }
 
+    val toggleEngineAndIrs: () -> Unit = {
+        if (state.params.engineEnabled) {
+            // Stop BOTH Engine and True IRS together in one clean tap
+            viewModel.setEngineEnabled(false)
+        } else {
+            // Start Live 16D Engine AND True IRS Live Capture together!
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                !state.diagnostics.postNotificationsGranted
+            ) {
+                notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            viewModel.setEngineEnabled(
+                enabled = true,
+                toastText = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    "Live 16D ON — allow screen audio for True IRS"
+                } else {
+                    "Live 16D Engine activated for all apps"
+                },
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !state.isCaptureActive) {
+                launchTrueIrsFlow()
+            }
+        }
+    }
+
+    val toggleLiveCapture: () -> Unit = {
+        if (state.isCaptureActive) {
+            viewModel.stopLiveCapture()
+        } else {
+            if (!state.params.engineEnabled) {
+                viewModel.setEngineEnabled(true, toastText = "Live 16D + True IRS starting...")
+            }
+            launchTrueIrsFlow()
+        }
+    }
+
     val pickCustomIrs: () -> Unit = {
         irsDocumentLauncher.launch(arrayOf("audio/wav", "audio/x-wav", "audio/*"))
     }
 
+    val pickCustomWallpaper: () -> Unit = {
+        wallpaperPickerLauncher.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        )
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
-        LiquidGlassBackdrop {
+        LiquidGlassBackdrop(
+            customWallpaperPath = state.customWallpaperPath,
+            wallpaperDim = state.wallpaperDim,
+        ) {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val useNavRail = maxWidth >= 680.dp
 
@@ -320,9 +357,10 @@ fun Hexa16DApp(viewModel: HexaViewModel) {
                         when (tab) {
                             NavTab.STAGE -> StageScreen(
                                 state = state,
-                                onToggleEngine = requestNotifAndToggleEngine,
+                                onToggleEngine = toggleEngineAndIrs,
                                 onToggleLiveCapture = toggleLiveCapture,
                                 onToggleAudition = viewModel::toggleAuditionSynth,
+                                onPickWallpaper = pickCustomWallpaper,
                                 onSelectSpace = viewModel::selectAcousticSpace,
                                 onSelectOrbitMode = { mode ->
                                     viewModel.updateParams { it.copy(orbitMode = mode, orbitEnabled = true) }
@@ -378,6 +416,9 @@ fun Hexa16DApp(viewModel: HexaViewModel) {
                                 onToggleAutoStartBoot = viewModel::setAutoStartOnBoot,
                                 onToggleKeepAlive = viewModel::setKeepAliveEnabled,
                                 onStopService = viewModel::stopForegroundService,
+                                onPickWallpaper = pickCustomWallpaper,
+                                onResetWallpaper = viewModel::resetCustomWallpaper,
+                                onWallpaperDimChange = viewModel::setWallpaperDim,
                             )
                         }
                     }
@@ -404,7 +445,11 @@ fun Hexa16DApp(viewModel: HexaViewModel) {
             enter = fadeIn(tween(150)),
             exit = fadeOut(tween(520)),
         ) {
-            SplashIntroScreen(onFinished = { showSplash = false })
+            SplashIntroScreen(
+                onFinished = { showSplash = false },
+                customWallpaperPath = state.customWallpaperPath,
+                wallpaperDim = state.wallpaperDim,
+            )
         }
     }
 }

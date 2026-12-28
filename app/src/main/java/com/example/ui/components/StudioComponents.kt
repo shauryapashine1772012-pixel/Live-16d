@@ -78,6 +78,8 @@ import kotlin.math.sin
 @Composable
 fun LiquidGlassBackdrop(
     modifier: Modifier = Modifier,
+    customWallpaperPath: String = "",
+    wallpaperDim: Float = 0.48f,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val glass = LocalLiquidGlass.current
@@ -86,6 +88,13 @@ fun LiquidGlassBackdrop(
     } else {
         null
     }
+    val customFile = androidx.compose.runtime.remember(customWallpaperPath) {
+        customWallpaperPath.takeIf { it.isNotBlank() }?.let { path ->
+            java.io.File(path).takeIf { it.exists() && it.length() > 0L }
+        }
+    }
+    val wallpaperModel: Any = customFile ?: R.drawable.img_aesthetic_wallpaper_1798421395122
+    val dim = wallpaperDim.coerceIn(0.15f, 0.85f)
 
     val transition = rememberInfiniteTransition(label = "liquid_wallpaper_glow")
     val pulse by transition.animateFloat(
@@ -103,9 +112,9 @@ fun LiquidGlassBackdrop(
             .fillMaxSize()
             .background(ObsidianBg),
     ) {
-        // Aesthetic generated wallpaper behind all frosted Liquid Glass panels
+        // Custom gallery wallpaper or built-in Velvet Dusk silk wallpaper
         AsyncImage(
-            model = R.drawable.img_aesthetic_wallpaper_1798421395122,
+            model = wallpaperModel,
             contentDescription = null,
             placeholder = previewPainter,
             error = previewPainter,
@@ -113,7 +122,7 @@ fun LiquidGlassBackdrop(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // Subtle atmospheric velvet vignette + breathing pearl/orchid shimmer
+        // Adjustable velvet vignette scrim + soft breathing pearl/orchid shimmer
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -121,10 +130,10 @@ fun LiquidGlassBackdrop(
                     drawRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(
-                                Color(0x88120514),
-                                Color(0x45120514),
-                                Color(0x70120514),
-                                Color(0xC00D0410),
+                                ObsidianBg.copy(alpha = (dim * 1.15f).coerceIn(0.12f, 0.92f)),
+                                ObsidianBg.copy(alpha = (dim * 0.72f).coerceIn(0.08f, 0.86f)),
+                                ObsidianBg.copy(alpha = (dim * 0.98f).coerceIn(0.12f, 0.90f)),
+                                ObsidianBg.copy(alpha = (dim * 1.32f).coerceIn(0.20f, 0.95f)),
                             )
                         )
                     )

@@ -158,10 +158,12 @@ private class SessionEffectRack(val sessionId: Int, var packageName: String) {
 
     /**
      * Applies Pre-EQ, Equalizer, EnvironmentalReverb (with PresetReverb fallback), and BassBoost.
-     * Called ONLY when parameters change so filter states are never reset mid-orbit.
+     * When True IRS Live Capture is active (wet-only mode), only system reverb effects are bypassed
+     * so there is ZERO double-reverb muddiness while EQ & BassBoost keep enhancing playback.
      */
     fun applyStaticEffects(params: AudioDspParams, bypassForCapture: Boolean = false) {
-        val active = params.engineEnabled && !bypassForCapture
+        val active = params.engineEnabled
+        val reverbActive = active && !bypassForCapture
 
         // 1. DynamicsProcessing Pre-EQ (only updated on param change — eliminates zipper glitches!)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -220,10 +222,10 @@ private class SessionEffectRack(val sessionId: Int, var packageName: String) {
             }
         }
 
-        // 3. EnvironmentalReverb — set each property individually before enabling
+        // 3. EnvironmentalReverb — set each property individually before enabling (bypassed during Live Capture True IRS)
         var envReverbActuallyEnabled = false
         envReverb?.let { er ->
-            if (active) {
+            if (reverbActive) {
                 val roomMb = ((-4000f) + params.roomLevel * 4000f).toInt().coerceIn(-9000, 0).toShort()
                 val roomHfMb = ((-2600f) + params.hfDampingRatio.coerceIn(0.1f, 2f) * 1300f)
                     .toInt().coerceIn(-9000, 0).toShort()
@@ -251,15 +253,14 @@ private class SessionEffectRack(val sessionId: Int, var packageName: String) {
                 runCatching { er.density = densityPermille }
             }
             runCatching {
-                er.enabled = active
+                er.enabled = reverbActive
                 envReverbActuallyEnabled = er.enabled
             }
         }
 
         // 4. PresetReverb — clean fallback ONLY when EnvironmentalReverb is unavailable/disabled
-        //    so Android AudioFlinger never has two reverb effects fighting on the same session.
         presetReverb?.let { pr ->
-            val usePreset = active && !envReverbActuallyEnabled
+            val usePreset = reverbActive && !envReverbActuallyEnabled
             runCatching {
                 if (usePreset) {
                     pr.preset = params.space.presetReverbId
@@ -284,7 +285,7 @@ private class SessionEffectRack(val sessionId: Int, var packageName: String) {
      * and Virtualizer strength without touching Pre-EQ or Reverb filter memory.
      */
     fun applyOrbitFrame(params: AudioDspParams, orbitAngleRad: Float, bypassForCapture: Boolean = false) {
-        val active = params.engineEnabled && !bypassForCapture
+        val active = params.engineEnabled
         val depth = if (params.orbitEnabled) params.orbitDepth.coerceIn(0f, 1f) else 0f
         val panSin = sin(orbitAngleRad.toDouble()).toFloat() * depth // -1 (L) .. +1 (R)
         val frontBackCos = cos(orbitAngleRad.toDouble()).toFloat() * depth // +1 front .. -1 rear
@@ -574,8 +575,8 @@ object GlobalAudioEngine {
                     }
                     _orbitAngleRad.value = rawAngle.toFloat()
 
-                    // When system DSP racks are active (and not solely Live Capture), smoothly pan L/R off-main-thread
-                    if (p.engineEnabled && !captureEngine.isCapturing.value) {
+                    // Keep system 16D panning smoothly active in BOTH normal and wet-only True IRS modes
+                    if (p.engineEnabled) {
                         applyOrbitAllRacks()
                     }
                 }

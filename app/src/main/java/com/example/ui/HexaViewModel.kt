@@ -47,6 +47,8 @@ data class HexaUiState(
     val customPresets: List<AudioPreset> = emptyList(),
     val autoStartOnBoot: Boolean = false,
     val keepAliveEnabled: Boolean = true,
+    val customWallpaperPath: String = "",
+    val wallpaperDim: Float = 0.48f,
     val orbitAngleRad: Float = 0.6f,
     val isAuditionPlaying: Boolean = false,
     val auditionLevel: Float = 0f,
@@ -85,6 +87,8 @@ class HexaViewModel(application: Application) : AndroidViewModel(application) {
                     customPresets = saved.customPresets,
                     autoStartOnBoot = saved.autoStartOnBoot,
                     keepAliveEnabled = saved.keepAliveEnabled,
+                    customWallpaperPath = saved.customWallpaperPath,
+                    wallpaperDim = saved.wallpaperDim,
                     isInitialized = true,
                 )
             }
@@ -151,26 +155,34 @@ class HexaViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(reverbFocusTab = tab) }
     }
 
-    fun toggleGlobalEngine() {
+    fun setEngineEnabled(enabled: Boolean, toastText: String? = null) {
         val ctx = getApplication<Application>()
-        val nextEnabled = !_uiState.value.params.engineEnabled
-        val updated = _uiState.value.params.copy(engineEnabled = nextEnabled)
+        val updated = _uiState.value.params.copy(engineEnabled = enabled)
         GlobalAudioEngine.updateParams(updated)
 
-        if (nextEnabled) {
+        if (enabled) {
             SpatialAudioService.start(ctx)
-            showToast("Live 16D Engine activated for all apps")
+            showToast(toastText ?: "Live 16D + True IRS starting...")
         } else {
+            SpatialAudioService.stopCapture(ctx)
             if (_uiState.value.keepAliveEnabled) {
                 SpatialAudioService.refresh(ctx)
-                showToast("Engine paused (ready in notification)")
+                showToast(toastText ?: "Engine & IRS paused")
             } else {
                 SpatialAudioService.stop(ctx)
-                showToast("Live 16D Engine stopped")
+                showToast(toastText ?: "Live 16D & IRS stopped")
             }
         }
         persistParamsDebounced(updated, _uiState.value.activePresetId)
         refreshDiagnostics()
+    }
+
+    fun toggleGlobalEngine() {
+        val nextEnabled = !_uiState.value.params.engineEnabled
+        setEngineEnabled(
+            enabled = nextEnabled,
+            toastText = if (nextEnabled) "Live 16D Engine activated for all apps" else null,
+        )
     }
 
     fun stopForegroundService() {
@@ -294,6 +306,55 @@ class HexaViewModel(application: Application) : AndroidViewModel(application) {
     fun setKeepAliveEnabled(enabled: Boolean) {
         _uiState.update { it.copy(keepAliveEnabled = enabled) }
         viewModelScope.launch { repo.setKeepAliveEnabled(enabled) }
+    }
+
+    fun setCustomWallpaperUri(uri: Uri) {
+        val ctx = getApplication<Application>()
+        val oldPath = _uiState.value.customWallpaperPath
+        viewModelScope.launch {
+            val savedPath = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = java.io.File(ctx.filesDir, "wallpapers").apply { mkdirs() }
+                    val target = java.io.File(dir, "custom_wp_${System.currentTimeMillis()}.jpg")
+                    ctx.contentResolver.openInputStream(uri)?.use { input ->
+                        target.outputStream().use { output ->
+                            input.copyTo(output)
+                        }
+                    } ?: error("Could not read selected image")
+                    if (oldPath.isNotBlank()) {
+                        runCatching { java.io.File(oldPath).delete() }
+                    }
+                    target.absolutePath
+                }
+            }
+            savedPath.onSuccess { path ->
+                repo.setCustomWallpaperPath(path)
+                _uiState.update { it.copy(customWallpaperPath = path) }
+                showToast("Custom wallpaper applied")
+            }.onFailure { err ->
+                showToast(err.message ?: "Could not load wallpaper image")
+            }
+        }
+    }
+
+    fun resetCustomWallpaper() {
+        val oldPath = _uiState.value.customWallpaperPath
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                if (oldPath.isNotBlank()) {
+                    runCatching { java.io.File(oldPath).delete() }
+                }
+            }
+            repo.setCustomWallpaperPath("")
+            _uiState.update { it.copy(customWallpaperPath = "") }
+            showToast("Restored default Velvet Dusk wallpaper")
+        }
+    }
+
+    fun setWallpaperDim(dim: Float) {
+        val clamped = dim.coerceIn(0.15f, 0.85f)
+        _uiState.update { it.copy(wallpaperDim = clamped) }
+        viewModelScope.launch { repo.setWallpaperDim(clamped) }
     }
 
     fun refreshDiagnostics() {

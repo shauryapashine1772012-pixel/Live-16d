@@ -62,6 +62,8 @@ import kotlin.math.sin
 @Composable
 fun SplashIntroScreen(
     onFinished: () -> Unit,
+    customWallpaperPath: String = "",
+    wallpaperDim: Float = 0.48f,
     modifier: Modifier = Modifier,
 ) {
     var revealed by remember { mutableStateOf(false) }
@@ -109,6 +111,8 @@ fun SplashIntroScreen(
     )
 
     com.example.ui.components.LiquidGlassBackdrop(
+        customWallpaperPath = customWallpaperPath,
+        wallpaperDim = wallpaperDim,
         modifier = modifier
             .fillMaxSize()
             .clickable(

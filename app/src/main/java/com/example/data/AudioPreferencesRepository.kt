@@ -26,6 +26,8 @@ data class StoredAppState(
     val customPresets: List<AudioPreset>,
     val autoStartOnBoot: Boolean,
     val keepAliveEnabled: Boolean,
+    val customWallpaperPath: String = "",
+    val wallpaperDim: Float = 0.48f,
 )
 
 class AudioPreferencesRepository(private val context: Context) {
@@ -58,6 +60,8 @@ class AudioPreferencesRepository(private val context: Context) {
         val CUSTOM_PRESETS_JSON = stringPreferencesKey("custom_presets_json")
         val AUTO_START_BOOT = booleanPreferencesKey("auto_start_boot")
         val KEEP_ALIVE = booleanPreferencesKey("keep_alive")
+        val CUSTOM_WALLPAPER_PATH = stringPreferencesKey("custom_wallpaper_path")
+        val WALLPAPER_DIM = floatPreferencesKey("wallpaper_dim")
     }
 
     private fun parseAcousticSpace(raw: String?): AcousticSpace = when (raw) {
@@ -99,6 +103,8 @@ class AudioPreferencesRepository(private val context: Context) {
             customPresets = decodePresets(prefs[Keys.CUSTOM_PRESETS_JSON]),
             autoStartOnBoot = prefs[Keys.AUTO_START_BOOT] ?: false,
             keepAliveEnabled = prefs[Keys.KEEP_ALIVE] ?: true,
+            customWallpaperPath = prefs[Keys.CUSTOM_WALLPAPER_PATH] ?: "",
+            wallpaperDim = prefs[Keys.WALLPAPER_DIM] ?: 0.48f,
         )
     }
 
@@ -144,6 +150,14 @@ class AudioPreferencesRepository(private val context: Context) {
 
     suspend fun setKeepAliveEnabled(enabled: Boolean) {
         context.hexaDataStore.edit { it[Keys.KEEP_ALIVE] = enabled }
+    }
+
+    suspend fun setCustomWallpaperPath(path: String) {
+        context.hexaDataStore.edit { it[Keys.CUSTOM_WALLPAPER_PATH] = path }
+    }
+
+    suspend fun setWallpaperDim(dim: Float) {
+        context.hexaDataStore.edit { it[Keys.WALLPAPER_DIM] = dim.coerceIn(0.15f, 0.85f) }
     }
 
     private fun encodePresets(presets: List<AudioPreset>): String {

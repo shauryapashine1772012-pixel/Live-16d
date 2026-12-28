@@ -29,11 +29,13 @@ import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.SurroundSound
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -67,6 +69,7 @@ fun StageScreen(
     onToggleEngine: () -> Unit,
     onToggleLiveCapture: () -> Unit,
     onToggleAudition: () -> Unit,
+    onPickWallpaper: () -> Unit,
     onSelectSpace: (AcousticSpace) -> Unit,
     onSelectOrbitMode: (OrbitMode) -> Unit,
     onToggleOrbit: (Boolean) -> Unit,
@@ -137,11 +140,29 @@ fun StageScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                StatusPillBadge(
-                    label = if (params.engineEnabled) "LIVE ON" else "STANDBY",
-                    active = params.engineEnabled,
-                    activeColor = EmeraldActive,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    IconButton(
+                        onClick = onPickWallpaper,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("stage_wallpaper_picker_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Wallpaper,
+                            contentDescription = "Change wallpaper",
+                            tint = ElectricCyan.copy(alpha = 0.90f),
+                            modifier = Modifier.size(21.dp),
+                        )
+                    }
+                    StatusPillBadge(
+                        label = if (params.engineEnabled) "LIVE ON" else "STANDBY",
+                        active = params.engineEnabled,
+                        activeColor = EmeraldActive,
+                    )
+                }
             }
         }
 
@@ -251,7 +272,7 @@ fun StageScreen(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = if (params.engineEnabled) "Engine Live" else "Start Live 16D",
+                                    text = if (params.engineEnabled) "Stop 16D + IRS" else "Start 16D + IRS",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                 )
@@ -285,41 +306,67 @@ fun StageScreen(
                         }
 
                         if (state.captureSupported) {
-                            OutlinedButton(
-                                onClick = onToggleLiveCapture,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("live_capture_irs_button"),
-                                shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (state.isCaptureActive) EmeraldActive else StadiumViolet.copy(alpha = 0.65f),
-                                ),
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.GraphicEq,
-                                    contentDescription = null,
-                                    tint = if (state.isCaptureActive) EmeraldActive else StadiumViolet,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = if (state.isCaptureActive) {
-                                        "Live Capture (True IRS) ON"
-                                    } else {
-                                        "Enable Live Capture (True IRS)"
-                                    },
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (state.isCaptureActive) EmeraldActive else MaterialTheme.colorScheme.onSurface,
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (state.isCaptureActive) EmeraldActive
+                                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                            ),
+                                    )
+                                    Text(
+                                        text = if (state.isCaptureActive) {
+                                            state.captureStatus
+                                        } else if (params.engineEnabled) {
+                                            "Engine live • Tap to enable True IRS"
+                                        } else {
+                                            "Starts 16D + True IRS together in 1 tap"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (state.isCaptureActive) EmeraldActive else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (params.engineEnabled && !state.isCaptureActive) {
+                                    Surface(
+                                        onClick = onToggleLiveCapture,
+                                        shape = RoundedCornerShape(50),
+                                        color = StadiumViolet.copy(alpha = 0.20f),
+                                        border = BorderStroke(1.dp, StadiumViolet.copy(alpha = 0.55f)),
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("live_capture_irs_button"),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.GraphicEq,
+                                                contentDescription = null,
+                                                tint = StadiumViolet,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                            Text(
+                                                text = "Enable IRS",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = StadiumViolet,
+                                            )
+                                        }
+                                    }
+                                }
                             }
-                            Text(
-                                text = state.captureStatus,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (state.isCaptureActive) EmeraldActive else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
                         }
                     }
                 }
