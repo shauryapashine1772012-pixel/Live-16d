@@ -28,8 +28,17 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Configure Android SDK
+        shell: bash
+        run: |
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=${SDK_DIR}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK_DIR}" >> "$GITHUB_ENV"
+          SDKMANAGER="${SDK_DIR}/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "${SDKMANAGER}" ]; then
+            yes | "${SDKMANAGER}" --licenses > /dev/null 2>&1 || true
+            "${SDKMANAGER}" "platform-tools" "platforms;android-35" "build-tools;35.0.0" || true
+          fi
 
       - name: Install web dependencies
         run: npm install --no-audit --no-fund
@@ -41,23 +50,20 @@ jobs:
         run: npm run build
 
       - name: Wrap with Capacitor 7 Android
+        shell: bash
         run: |
-          npm install --no-save --no-audit --no-fund @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
-          cat > capacitor.config.json <<'EOF'
-          {
-            "appId": "com.aistudio.hexa16d.qkzmvr",
-            "appName": "Live 16D",
-            "webDir": "dist"
-          }
-          EOF
+          npm install --no-audit --no-fund @capacitor/core@^7.0.0 @capacitor/android@^7.0.0
+          npm install --save-dev --no-audit --no-fund @capacitor/cli@^7.0.0
+          node -e "require('fs').writeFileSync('capacitor.config.json', JSON.stringify({ appId: 'com.aistudio.hexa16d.qkzmvr', appName: 'Live 16D', webDir: 'dist' }, null, 2))"
           npx cap add android
           npx cap sync android
+          echo "sdk.dir=${ANDROID_HOME}" > android/local.properties
 
       - name: Build Debug APK
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleDebug --no-daemon --stacktrace
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
