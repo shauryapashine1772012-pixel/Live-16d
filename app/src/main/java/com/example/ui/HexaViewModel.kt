@@ -7,11 +7,14 @@ import android.os.Build
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.audio.AdbDiagnosticsHelper
+import com.example.audio.AdbDiagnosticsReport
 import com.example.audio.AudioSourceMode
 import com.example.audio.Binaural16DAudioPlayer
 import com.example.audio.Binaural16DParams
 import com.example.audio.Binaural16DService
 import com.example.audio.BinauralTelemetry
+import com.example.audio.LiveCaptureMode
 import com.example.audio.LosslessParams
 import com.example.audio.MotionPattern
 import com.example.audio.NavTab
@@ -23,6 +26,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -30,6 +34,7 @@ import kotlinx.coroutines.launch
 data class Live16DUiState(
     val activeTab: NavTab = NavTab.HOME,
     val sourceMode: AudioSourceMode = AudioSourceMode.LIVE_CAPTURE,
+    val liveCaptureMode: LiveCaptureMode = LiveCaptureMode.ANTI_DOUBLE,
     val params: Binaural16DParams = Binaural16DParams(),
     val reverb: ReverbParams = ReverbParams(),
     val lossless: LosslessParams = LosslessParams(),
@@ -41,7 +46,8 @@ data class Live16DUiState(
     val captureStatusText: String = "Anti-Double Mode ON (Zero Echo)",
     val captureDrmSilentHint: Boolean = false,
     val customWallpaperUri: String = "",
-    val wallpaperDim: Float = 0.40f
+    val wallpaperDim: Float = 0.40f,
+    val adbReport: AdbDiagnosticsReport = AdbDiagnosticsReport()
 )
 
 class HexaViewModel(application: Application) : AndroidViewModel(application) {
@@ -49,7 +55,9 @@ class HexaViewModel(application: Application) : AndroidViewModel(application) {
     private val repo = AudioPreferencesRepository(application)
     private val processor = Binaural16DService.sharedProcessor
 
-    private val _uiState = MutableStateFlow(Live16DUiState())
+    private val _uiState = MutableStateFlow(
+        Live16DUiState(adbReport = AdbDiagnosticsHelper.inspect(application))
+    )
     val uiState: StateFlow<Live16DUiState> = _uiState.asStateFlow()
 
     private val player: Binaural16DAudioPlayer
@@ -80,21 +88,20 @@ class HexaViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // Load persisted preferences
+        // Load saved preferences ONCE on startup so DataStore emissions never overwrite active slider drags
         viewModelScope.launch {
-            repo.settingsFlow.collect { stored ->
-                processor.updateParams(stored.binaural)
-                processor.updateReverbParams(stored.reverb)
-                processor.updateLosslessParams(stored.lossless)
-                _uiState.update {
-                    it.copy(
-                        params = stored.binaural,
-                        reverb = stored.reverb,
-                        lossless = stored.lossless,
-                        customWallpaperUri = stored.wallpaperUri,
-                        wallpaperDim = stored.wallpaperDim
-                    )
-                }
+            val stored = repo.settingsFlow.first()
+            processor.updateParams(stored.binaural)
+            processor.updateReverbParams(stored.reverb)
+            processor.updateLosslessParams(stored.lossless)
+            _uiState.update {
+                it.copy(
+                    params = stored.binaural,
+                    reverb = stored.reverb,
+                    lossless = stored.lossless,
+                    customWallpaperUri = stored.wallpaperUri,
+                    wallpaperDim = stored.wallpaperDim
+                )
             }
         }
 
@@ -108,12 +115,39 @@ class HexaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun refreshAdbDiagnostics() {
+        val report = AdbDiagnosticsHelper.inspect(getApplication())
+        _uiState.update { it.copy(adbReport = report) }
+    }
+
     fun selectTab(tab: NavTab) {
         _uiState.update { it.copy(activeTab = tab) }
     }
 
     fun selectSource(mode: AudioSourceMode) {
         _uiState.update { it.copy(sourceMode = mode) }
+    }
+
+    fun setLiveCaptureMode(mode: LiveCaptureMode) {
+        val wetOnly = mode == LiveCaptureMode.ANTI_DOUBLE
+        _uiState.update {
+            it.copy(
+                liveCaptureMode = mode,
+                captureStatusText = if (it.isCaptureActive) {
+                    if (wetOnly) "Anti-Double ON" else "Full 16D ON"
+                } else {
+                    mode.subtitle
+                }
+            )
+        }
+        if (_uiState.value.isCaptureActive) {
+            val ctx = getApplication<Application>()
+            val intent = Intent(ctx, Binaural16DService::class.java).apply {
+                action = Binaural16DService.ACTION_SET_CAPTURE_MODE
+                putExtra(Binaural16DService.EXTRA_WET_ONLY, wetOnly)
+            }
+            ctx.startService(intent)
+        }
     }
 
     fun toggleMaster16D() {
@@ -190,14 +224,12 @@ class HexaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onSongPicked(uri: Uri) {
-        stopCaptureIfRunning()
         startPlaybackForeground("Playing song in Pure 16D")
         player.selectSong(uri)
     }
 
     fun toggleSongPlayPause() {
         if (!player.isSongCurrentlyPlaying()) {
-            stopCaptureIfRunning()
             startPlaybackForeground("Playing ${player.getCurrentSongTitle()} in 16D")
         }
         player.toggleSongPlayPause()
@@ -213,7 +245,6 @@ class HexaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleTestAudio() {
         if (!player.isTestCurrentlyPlaying()) {
-            stopCaptureIfRunning()
             startPlaybackForeground("Live 16D Test Audio playing")
         }
         player.toggleTestAudio()
@@ -221,17 +252,20 @@ class HexaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun startCaptureWithResult(resultCode: Int, data: Intent) {
         player.stopAll()
+        val wetOnly = _uiState.value.liveCaptureMode == LiveCaptureMode.ANTI_DOUBLE
         val ctx = getApplication<Application>()
         val intent = Intent(ctx, Binaural16DService::class.java).apply {
             action = Binaural16DService.ACTION_START_CAPTURE
             putExtra(Binaural16DService.EXTRA_RESULT_CODE, resultCode)
             putExtra(Binaural16DService.EXTRA_RESULT_DATA, data)
+            putExtra(Binaural16DService.EXTRA_WET_ONLY, wetOnly)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             ContextCompat.startForegroundService(ctx, intent)
         } else {
             ctx.startService(intent)
         }
+        refreshAdbDiagnostics()
     }
 
     fun toggleCapturePause() {
@@ -248,12 +282,6 @@ class HexaViewModel(application: Application) : AndroidViewModel(application) {
             action = Binaural16DService.ACTION_STOP_ALL
         }
         ctx.startService(intent)
-    }
-
-    private fun stopCaptureIfRunning() {
-        if (_uiState.value.isCaptureActive) {
-            stopAllAudio()
-        }
     }
 
     private fun startPlaybackForeground(title: String) {

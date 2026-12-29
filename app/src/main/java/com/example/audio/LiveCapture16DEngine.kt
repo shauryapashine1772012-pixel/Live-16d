@@ -45,7 +45,7 @@ class LiveCapture16DEngine(
     }
 
     @SuppressLint("MissingPermission")
-    fun start(projection: MediaProjection): Boolean {
+    fun start(projection: MediaProjection, wetOnly: Boolean = true): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             dispatchStatus(false, "Live Apps capture requires Android 10 or newer", false)
             return false
@@ -130,10 +130,12 @@ class LiveCapture16DEngine(
         audioRecord = record
         audioTrack = track
         paused = false
-        processor.setWetOnlyMode(true)
+        processor.setWetOnlyMode(wetOnly)
         processor.setPaused(false)
         processor.resetState()
         isRunning.set(true)
+
+        val modeLabel = if (wetOnly) "Anti-Double ON" else "Full 16D ON"
 
         captureJob = scope.launch {
             Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
@@ -149,7 +151,7 @@ class LiveCapture16DEngine(
             try {
                 record.startRecording()
                 track.play()
-                dispatchStatus(true, "Anti-Double Mode ON · ${chosenRate / 1000} kHz", false)
+                dispatchStatus(true, "$modeLabel · ${chosenRate / 1000} kHz", false)
 
                 while (isActive && isRunning.get()) {
                     val read = record.read(readBuf, 0, chunkShorts)
@@ -189,7 +191,6 @@ class LiveCapture16DEngine(
 
                     if (maxAmp < 14) {
                         silentFrames += usableSamples / 2
-                        // Explicit zero-fill prevents any quiet dry leak during silence bypass
                         alignedBuf.fill(0, 0, usableSamples)
                         if (silentFrames > chosenRate * 3L && !silenceHintSent) {
                             silenceHintSent = true
@@ -203,7 +204,7 @@ class LiveCapture16DEngine(
                         silentFrames = 0L
                         if (silenceHintSent) {
                             silenceHintSent = false
-                            dispatchStatus(true, "Anti-Double Mode ON · ${chosenRate / 1000} kHz", false)
+                            dispatchStatus(true, "$modeLabel · ${chosenRate / 1000} kHz", false)
                         }
                     }
 

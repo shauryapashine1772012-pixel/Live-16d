@@ -56,11 +56,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.audio.AudioSourceMode
 import com.example.audio.Binaural16DParams
+import com.example.audio.LiveCaptureMode
 import com.example.audio.LosslessParams
 import com.example.audio.MotionPattern
 import com.example.audio.ReverbParams
 import com.example.audio.ReverbPreset
 import com.example.ui.Live16DUiState
+import com.example.ui.components.AdbDiagnosticsCard
 import com.example.ui.components.BinauralStageCanvas
 import com.example.ui.components.GlassAccent
 import com.example.ui.components.LosslessSectionCard
@@ -94,6 +96,8 @@ private fun formatTime(ms: Long): String {
 fun HomeScreen(
     state: Live16DUiState,
     onSelectSource: (AudioSourceMode) -> Unit,
+    onSelectLiveCaptureMode: (LiveCaptureMode) -> Unit,
+    onRefreshAdb: () -> Unit,
     onToggleMaster16D: () -> Unit,
     onSelectPattern: (MotionPattern) -> Unit,
     onPickSong: () -> Unit,
@@ -254,14 +258,45 @@ fun HomeScreen(
                                 accentColor = AmberSilk
                             )
                             Spacer(Modifier.height(10.dp))
+                            // Mode toggle: Anti-Double (Zero Echo) vs Full 16D Orbit
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                LiveCaptureMode.entries.forEach { mode ->
+                                    val selected = state.liveCaptureMode == mode
+                                    Surface(
+                                        onClick = { onSelectLiveCaptureMode(mode) },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (selected) AmberSilk.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.05f),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (selected) AmberSilk else Color.White.copy(alpha = 0.16f)
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("capture_mode_${mode.name.lowercase()}")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
+                                            Text(
+                                                text = mode.label,
+                                                style = MaterialTheme.typography.labelMedium.copy(
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                                ),
+                                                color = if (selected) TextPrimary else TextSecondary,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
                             Text(
                                 text = when {
                                     state.captureDrmSilentHint ->
                                         "No capturable audio detected. Some DRM apps block capture — try YouTube/Games or use My Song for 100% pure 16D."
-                                    state.isCaptureActive ->
-                                        "Anti-Double Mode ON (Zero Echo): Android plays the original dry audio while Live 16D adds pure wet reverb + side ambience with zero doubling."
-                                    else ->
-                                        "Anti-Double Mode ON (Zero Echo): Capture live audio from other apps in the background without slapback echo or double voice."
+                                    else -> state.liveCaptureMode.subtitle
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = if (state.captureDrmSilentHint) AmberSilk else TextSecondary
@@ -663,7 +698,15 @@ fun HomeScreen(
                 }
             }
 
-            // 7. Lossless HD Audio Card (relocated to very bottom per user request)
+            // 7. Real ADB & Permissions Diagnostics Panel
+            item {
+                AdbDiagnosticsCard(
+                    report = state.adbReport,
+                    onRefresh = onRefreshAdb
+                )
+            }
+
+            // 8. Lossless HD Audio Card (lowest bottom position)
             item {
                 LosslessSectionCard(
                     lossless = state.lossless,

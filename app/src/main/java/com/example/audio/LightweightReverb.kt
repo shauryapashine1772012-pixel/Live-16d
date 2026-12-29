@@ -199,8 +199,8 @@ class LightweightReverb(private val sampleRate: Int = 48_000) {
         hpX1R = inR
         hpY1R = hpR
 
-        val sendL = (hpL * 0.78 + hpR * 0.22) * 0.42
-        val sendR = (hpR * 0.78 + hpL * 0.22) * 0.42
+        val sendL = (hpL * 0.78 + hpR * 0.22) * 0.68
+        val sendR = (hpR * 0.78 + hpL * 0.22) * 0.68
 
         preDelayBufL[preWriteIdx] = sendL.toFloat()
         preDelayBufR[preWriteIdx] = sendR.toFloat()
@@ -248,12 +248,12 @@ class LightweightReverb(private val sampleRate: Int = 48_000) {
         val spreadR = midW - sideW
 
         if (wetOnlyMode) {
-            val wetGain = smoothWet * 1.05
+            val wetGain = smoothWet * 1.45
             outPair[0] = spreadL * wetGain
             outPair[1] = spreadR * wetGain
         } else {
-            val dryGain = 1.0 - smoothWet * 0.22
-            val wetGain = smoothWet * 0.62
+            val dryGain = 1.0 - smoothWet * 0.24
+            val wetGain = smoothWet * 0.92
             outPair[0] = inL * dryGain + spreadL * wetGain
             outPair[1] = inR * dryGain + spreadR * wetGain
         }

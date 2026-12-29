@@ -197,10 +197,10 @@ class Binaural16DAudioPlayer(
 
                 extractor.selectTrack(audioTrackIndex)
                 val mime = format.getString(MediaFormat.KEY_MIME) ?: "audio/mpeg"
-                val srcRate = if (format.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                var srcRate = if (format.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
                     format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                 } else 48_000
-                val srcChannels = if (format.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                var srcChannels = if (format.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
                     format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
                 } else 2
                 if (format.containsKey(MediaFormat.KEY_DURATION)) {
@@ -227,7 +227,8 @@ class Binaural16DAudioPlayer(
                 var sawInputEos = false
                 var sawOutputEos = false
                 var resamplePos = 0.0
-                val ratio = srcRate.toDouble() / outRate.toDouble()
+                var ratio = srcRate.toDouble() / outRate.toDouble()
+                var rawShorts = ShortArray(8192)
                 var lastEmitTime = 0L
 
                 while (isActive && isSongPlaying && !sawOutputEos) {
@@ -253,7 +254,8 @@ class Binaural16DAudioPlayer(
                                     if (isLooping) {
                                         extractor.seekTo(0L, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
                                         songPositionMs = 0L
-                                        codec.queueInputBuffer(inIdx, 0, 0, 0L, 0)
+                                        resamplePos = 0.0
+                                        codec.flush()
                                     } else {
                                         codec.queueInputBuffer(
                                             inIdx,
@@ -274,6 +276,17 @@ class Binaural16DAudioPlayer(
                     }
 
                     val outIdx = codec.dequeueOutputBuffer(info, 10_000)
+                    if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                        val newFmt = codec.outputFormat
+                        if (newFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                            srcRate = newFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceAtLeast(8_000)
+                            ratio = srcRate.toDouble() / outRate.toDouble()
+                        }
+                        if (newFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                            srcChannels = newFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
+                        }
+                        continue
+                    }
                     if (outIdx >= 0) {
                         val outBuf = codec.getOutputBuffer(outIdx)
                         if (outBuf != null && info.size > 0) {
@@ -284,8 +297,10 @@ class Binaural16DAudioPlayer(
                             val frameCountIn = sampleCount / srcChannels.coerceAtLeast(1)
 
                             if (frameCountIn > 1) {
-                                val rawShorts = ShortArray(sampleCount)
-                                shortBuf.get(rawShorts)
+                                if (rawShorts.size < sampleCount) {
+                                    rawShorts = ShortArray(sampleCount)
+                                }
+                                shortBuf.get(rawShorts, 0, sampleCount)
 
                                 var outFrames = 0
                                 val maxOutFrames = stereoInScratch.size / 2
@@ -413,16 +428,19 @@ class Binaural16DAudioPlayer(
                         val kick = sin(2.0 * PI * (48.0 + kickEnv * 72.0) * (inBeat * 0.5)) * kickEnv * 0.24
                         val sub = sin(bassPhase) * 0.22
 
-                        // Crisp pluck arpeggio so ITD & pinna front/back cues pop effortlessly
+                        // Crisp pluck arpeggio + airy shaker pulse so ITD, Head Shadow & Lossless Air pop clearly
                         val stepIdx = ((sampleIndex / (beatSamples / 2)) % 4).toInt()
                         val pluckFreq = chord[stepIdx] * 2.0
                         pluckPhase += (2.0 * PI * pluckFreq) / sr
                         if (pluckPhase > 2.0 * PI) pluckPhase -= 2.0 * PI
-                        val pluckEnv = exp(-inStep * 7.0)
-                        val pluck = (sin(pluckPhase) * 0.14 + sin(pluckPhase * 3.0) * 0.04) * pluckEnv
+                        val pluckEnv = exp(-inStep * 6.5)
+                        val pluck = (sin(pluckPhase) * 0.16 + sin(pluckPhase * 3.0) * 0.055) * pluckEnv
+                        val noiseRaw = ((sampleIndex * 1103515245L + 12345L) and 0x7FFF).toDouble() / 16384.0 - 1.0
+                        val hatEnv = exp(-(((sampleIndex % (beatSamples / 2)).toDouble() / (beatSamples / 2)) * 22.0))
+                        val shaker = noiseRaw * hatEnv * 0.075
 
-                        val mixL = (padL + pluck * 0.9 + sub + kick).coerceIn(-0.95, 0.95)
-                        val mixR = (padR + pluck * 0.7 + sub + kick).coerceIn(-0.95, 0.95)
+                        val mixL = (padL + pluck * 0.92 + shaker * 0.85 + sub + kick).coerceIn(-0.95, 0.95)
+                        val mixR = (padR + pluck * 0.72 + shaker * 1.00 + sub + kick).coerceIn(-0.95, 0.95)
 
                         stereoInScratch[i * 2] = (mixL * 32767.0).toInt().toShort()
                         stereoInScratch[i * 2 + 1] = (mixR * 32767.0).toInt().toShort()
