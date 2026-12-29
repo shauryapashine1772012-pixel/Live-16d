@@ -39,15 +39,15 @@ enum class AudioSourceMode(
 data class Binaural16DParams(
     val enabled: Boolean = true,
     val pattern: MotionPattern = MotionPattern.ORBIT_360,
-    val speedHz: Float = 0.12f,
-    val depth: Float = 0.96f,
-    val headShadow: Float = 0.92f,
+    val speedHz: Float = 0.15f,
+    val depth: Float = 1.00f,
+    val headShadow: Float = 1.00f,
     val externalization: Float = 0.0f,
-    val elevationRange: Float = 0.65f,
-    val bassWarmth: Float = 0.45f,
-    val stereoWidth: Float = 0.88f,
-    val outputGain: Float = 1.00f,
-    val liveBlend: Float = 0.55f
+    val elevationRange: Float = 0.72f,
+    val bassWarmth: Float = 0.18f,
+    val stereoWidth: Float = 0.78f,
+    val outputGain: Float = 1.06f,
+    val liveBlend: Float = 0.60f
 )
 
 data class BinauralTelemetry(
@@ -93,16 +93,16 @@ enum class ReverbPreset(
 }
 
 data class ReverbParams(
-    val enabled: Boolean = false,
-    val preset: ReverbPreset = ReverbPreset.HALL,
-    val mix: Float = 0.34f,
-    val roomSize: Float = 0.72f,
-    val tone: Float = 0.56f,
-    val preDelayMs: Float = 24f,
-    val stereoWidth: Float = 0.92f,
-    val lowCutHz: Float = 160f,
-    val diffusion: Float = 0.82f,
-    val modulation: Float = 0.30f
+    val enabled: Boolean = true,
+    val preset: ReverbPreset = ReverbPreset.CONCERT,
+    val mix: Float = 0.36f,
+    val roomSize: Float = 0.82f,
+    val tone: Float = 0.58f,
+    val preDelayMs: Float = 26f,
+    val stereoWidth: Float = 1.00f,
+    val lowCutHz: Float = 165f,
+    val diffusion: Float = 0.88f,
+    val modulation: Float = 0.34f
 )
 
 data class LosslessParams(

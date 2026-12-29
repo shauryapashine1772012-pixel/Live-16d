@@ -96,6 +96,7 @@ fun HomeScreen(
     state: Live16DUiState,
     onSelectSource: (AudioSourceMode) -> Unit,
     onRefreshAdb: () -> Unit,
+    onRequestAudioPermission: () -> Unit,
     onToggleMaster16D: () -> Unit,
     onSelectPattern: (MotionPattern) -> Unit,
     onPickSong: () -> Unit,
@@ -598,7 +599,7 @@ fun HomeScreen(
                             ) {
                                 Icon(Icons.Rounded.RestartAlt, contentDescription = null, tint = AmberSilk, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Reset", color = AmberSilk, fontWeight = FontWeight.SemiBold)
+                                Text("16D Video", color = AmberSilk, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     )
@@ -611,7 +612,7 @@ fun HomeScreen(
                         onValueChange = { v -> onUpdateParam { it.copy(speedHz = v) } },
                         accentColor = CyanPearl,
                         enabled = state.params.enabled,
-                        helperText = "Silky smooth loop around your head (default ~8s)"
+                        helperText = "Smooth YouTube 16D video loop around your head (~7s)"
                     )
                     StudioSliderRow(
                         label = "3D Depth",
@@ -681,7 +682,8 @@ fun HomeScreen(
                 item {
                     AdbDiagnosticsCard(
                         report = state.adbReport,
-                        onRefresh = onRefreshAdb
+                        onRefresh = onRefreshAdb,
+                        onRequestAudioPermission = onRequestAudioPermission
                     )
                 }
             }

@@ -252,12 +252,12 @@ class LightweightReverb(private val sampleRate: Int = 48_000) {
         val spreadR = midW - sideW
 
         if (wetOnlyMode) {
-            val wetGain = smoothWet * 0.90
+            val wetGain = smoothWet * 0.96
             outPair[0] = spreadL * wetGain
             outPair[1] = spreadR * wetGain
         } else {
-            val dryGain = 1.0 - smoothWet * 0.24
-            val wetGain = smoothWet * 0.78
+            val dryGain = 1.0 - smoothWet * 0.22
+            val wetGain = smoothWet * 0.86
             outPair[0] = inL * dryGain + spreadL * wetGain
             outPair[1] = inR * dryGain + spreadR * wetGain
         }

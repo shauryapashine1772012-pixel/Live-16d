@@ -122,9 +122,16 @@ private fun Live16DRootApp(vm: HexaViewModel = viewModel()) {
     ) { results ->
         val audioGranted = results[Manifest.permission.RECORD_AUDIO]
             ?: (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+        vm.refreshAdbDiagnostics()
         if (audioGranted) {
             requestCaptureConsent()
         }
+    }
+
+    val audioOnlyPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) {
+        vm.refreshAdbDiagnostics()
     }
 
     val songPickerLauncher = rememberLauncherForActivityResult(
@@ -197,6 +204,9 @@ private fun Live16DRootApp(vm: HexaViewModel = viewModel()) {
                                 state = state,
                                 onSelectSource = vm::selectSource,
                                 onRefreshAdb = vm::refreshAdbDiagnostics,
+                                onRequestAudioPermission = {
+                                    audioOnlyPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                },
                                 onToggleMaster16D = vm::toggleMaster16D,
                                 onSelectPattern = vm::selectPattern,
                                 onPickSong = { songPickerLauncher.launch(arrayOf("audio/*")) },

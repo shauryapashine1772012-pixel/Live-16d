@@ -24,9 +24,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
@@ -50,6 +52,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -59,6 +62,7 @@ import com.example.ui.theme.AmberSilk
 import com.example.ui.theme.CoralAlert
 import com.example.ui.theme.CyanPearl
 import com.example.ui.theme.EmeraldLive
+import com.example.ui.theme.OnAmberSilk
 import com.example.ui.theme.OnCyanPearl
 import com.example.ui.theme.Orchid
 import com.example.ui.theme.TextPrimary
@@ -68,6 +72,7 @@ import com.example.ui.theme.TextSecondary
 fun AdbDiagnosticsCard(
     report: AdbDiagnosticsReport,
     onRefresh: () -> Unit,
+    onRequestAudioPermission: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -90,7 +95,10 @@ fun AdbDiagnosticsCard(
             accentColor = if (report.allRequiredGranted) EmeraldLive else AmberSilk,
             trailing = {
                 IconButton(
-                    onClick = onRefresh,
+                    onClick = {
+                        copiedLabel = null
+                        onRefresh()
+                    },
                     modifier = Modifier.testTag("adb_refresh_button")
                 ) {
                     Icon(
@@ -105,13 +113,78 @@ fun AdbDiagnosticsCard(
 
         Spacer(Modifier.height(10.dp))
 
+        // Live hardware & ADB probe readout console
+        if (report.diagnosticLog.isNotBlank()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.Black.copy(alpha = 0.44f))
+                    .border(1.dp, CyanPearl.copy(alpha = 0.28f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "LIVE ADB & AUDIO PROBE",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.6.sp
+                        ),
+                        color = CyanPearl
+                    )
+                    Text(
+                        text = if (report.usbAdbEnabled || report.wifiAdbEnabled) "ADB READY" else "ADB OFF",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                        color = if (report.usbAdbEnabled || report.wifiAdbEnabled) EmeraldLive else AmberSilk
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = report.diagnosticLog,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 9.5.sp,
+                        lineHeight = 13.5.sp
+                    ),
+                    color = TextPrimary.copy(alpha = 0.90f)
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+        }
+
+        // Direct one-tap Grant Audio button when RECORD_AUDIO is missing
+        if (!report.recordAudioGranted) {
+            Button(
+                onClick = onRequestAudioPermission,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = AmberSilk,
+                    contentColor = OnAmberSilk
+                ),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("adb_grant_audio_button")
+            ) {
+                Icon(Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Grant Audio Capture Permission", fontWeight = FontWeight.Bold, maxLines = 1)
+            }
+            Spacer(Modifier.height(10.dp))
+        }
+
         Text(
-            text = "Android 11 & below permission check for ${report.packageName}. Run these ADB commands via PC, Termux, or LADB for smooth background capture.",
+            text = "Run these exact ADB commands via PC, Termux, or LADB to permanently allow Live Apps & background capture on Android 11 and below.",
             style = MaterialTheme.typography.bodySmall,
             color = TextSecondary
         )
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             report.items.forEach { item ->
@@ -160,7 +233,7 @@ fun AdbDiagnosticsCard(
                             border = BorderStroke(1.dp, statusColor.copy(alpha = 0.45f))
                         ) {
                             Text(
-                                text = if (item.granted) "ON" else if (item.requiredForLiveApps) "REQ" else "OPT",
+                                text = item.statusBadge,
                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
                                 color = statusColor,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -174,13 +247,16 @@ fun AdbDiagnosticsCard(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color.Black.copy(alpha = 0.32f))
+                                .background(Color.Black.copy(alpha = 0.36f))
                                 .padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 text = item.adbCommand,
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 9.5.sp
+                                ),
                                 color = CyanPearl,
                                 modifier = Modifier.weight(1f),
                                 maxLines = 2,
@@ -271,11 +347,30 @@ fun AdbDiagnosticsCard(
 
         Spacer(Modifier.height(8.dp))
 
-        // Real Android system shortcuts (Battery Optimization & App Info)
+        // Real Android system shortcuts: Dev Options, Battery & App Info
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            OutlinedButton(
+                onClick = {
+                    try {
+                        context.startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
+                    } catch (_: Exception) {
+                        context.startActivity(Intent(Settings.ACTION_SETTINGS))
+                    }
+                },
+                border = BorderStroke(1.dp, CyanPearl.copy(alpha = 0.5f)),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .weight(1.05f)
+                    .heightIn(min = 48.dp)
+                    .testTag("adb_dev_options_button")
+            ) {
+                Icon(Icons.Rounded.BugReport, contentDescription = null, tint = CyanPearl, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Dev Opt", color = TextPrimary, fontSize = 12.sp, maxLines = 1)
+            }
             OutlinedButton(
                 onClick = {
                     try {
@@ -295,9 +390,9 @@ fun AdbDiagnosticsCard(
                     .heightIn(min = 48.dp)
                     .testTag("adb_battery_settings_button")
             ) {
-                Icon(Icons.Rounded.BatteryChargingFull, contentDescription = null, tint = EmeraldLive, modifier = Modifier.size(17.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Battery", color = TextPrimary, maxLines = 1)
+                Icon(Icons.Rounded.BatteryChargingFull, contentDescription = null, tint = EmeraldLive, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Battery", color = TextPrimary, fontSize = 12.sp, maxLines = 1)
             }
             OutlinedButton(
                 onClick = {
@@ -314,9 +409,9 @@ fun AdbDiagnosticsCard(
                     .heightIn(min = 48.dp)
                     .testTag("adb_app_settings_button")
             ) {
-                Icon(Icons.Rounded.Settings, contentDescription = null, tint = AmberSilk, modifier = Modifier.size(17.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("App Info", color = TextPrimary, maxLines = 1)
+                Icon(Icons.Rounded.Settings, contentDescription = null, tint = AmberSilk, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("App Info", color = TextPrimary, fontSize = 12.sp, maxLines = 1)
             }
         }
     }

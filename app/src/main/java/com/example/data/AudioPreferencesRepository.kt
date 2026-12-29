@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.audio.Binaural16DParams
@@ -57,12 +58,25 @@ class AudioPreferencesRepository(private val context: Context) {
 
         val WALLPAPER_URI = stringPreferencesKey("wallpaper_uri")
         val WALLPAPER_DIM = floatPreferencesKey("wallpaper_dim")
+        val PREFS_VERSION = intPreferencesKey("prefs_version")
     }
 
+    private val currentPrefsVersion = 2
+
     val settingsFlow: Flow<StoredAudioSettings> = context.audioPrefsDataStore.data.map { prefs ->
+        val storedVersion = prefs[Keys.PREFS_VERSION] ?: 1
         val defB = Binaural16DParams()
         val defR = ReverbParams()
         val defL = LosslessParams()
+        if (storedVersion < currentPrefsVersion) {
+            return@map StoredAudioSettings(
+                binaural = defB,
+                reverb = defR,
+                lossless = defL,
+                wallpaperUri = prefs[Keys.WALLPAPER_URI] ?: "",
+                wallpaperDim = prefs[Keys.WALLPAPER_DIM] ?: 0.40f
+            )
+        }
         val patternName = prefs[Keys.MOTION_PATTERN] ?: defB.pattern.name
         val pattern = MotionPattern.entries.firstOrNull { it.name == patternName } ?: defB.pattern
         val presetName = prefs[Keys.REVERB_PRESET] ?: defR.preset.name
@@ -117,6 +131,7 @@ class AudioPreferencesRepository(private val context: Context) {
             p[Keys.BASS_WARMTH] = b.bassWarmth
             p[Keys.STEREO_WIDTH] = b.stereoWidth
             p[Keys.LIVE_BLEND] = b.liveBlend
+            p[Keys.PREFS_VERSION] = currentPrefsVersion
         }
     }
 
@@ -132,6 +147,7 @@ class AudioPreferencesRepository(private val context: Context) {
             p[Keys.REVERB_LOWCUT] = r.lowCutHz
             p[Keys.REVERB_DIFFUSION] = r.diffusion
             p[Keys.REVERB_MODULATION] = r.modulation
+            p[Keys.PREFS_VERSION] = currentPrefsVersion
         }
     }
 
@@ -142,6 +158,7 @@ class AudioPreferencesRepository(private val context: Context) {
             p[Keys.LOSSLESS_AIR] = l.airSparkle
             p[Keys.LOSSLESS_BASS] = l.bassTightness
             p[Keys.LOSSLESS_WIDTH] = l.wideDetail
+            p[Keys.PREFS_VERSION] = currentPrefsVersion
         }
     }
 

@@ -142,6 +142,7 @@ class HexaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun resetDefaults() {
         applyBinaural(Binaural16DParams())
+        applyReverb(ReverbParams())
     }
 
     private fun applyBinaural(next: Binaural16DParams) {

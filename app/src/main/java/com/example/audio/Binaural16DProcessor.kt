@@ -346,10 +346,10 @@ class Binaural16DProcessor(val sampleRate: Int = 48_000) {
         // - blend 0.0: pure Anti-Double (0% center vocal delay, orbiting side/air + wet reverb)
         // - blend 0.55: balanced Smart Live 16D (minimal center echo, rich rotating stereo + reverb)
         // - blend 1.0: Full-Band 16D (100% direct HRTF orbit — best with source app volume lowered)
-        val hpCutoffHz = 360.0 - blend * 335.0 // 360 Hz @ 0% -> 175 Hz @ 55% -> 25 Hz @ 100%
+        val hpCutoffHz = 380.0 - blend * 355.0 // 380 Hz @ 0% -> 167 Hz @ 60% -> 25 Hz @ 100%
         liveHpCoeff = exp((-2.0 * PI * hpCutoffHz) / sampleRate)
-        val liveMidWeight = blend * blend * 0.75
-        val liveSideWeight = 0.55 + blend * 0.55
+        val liveMidWeight = blend * blend * 0.85
+        val liveSideWeight = 0.65 + blend * 0.55
 
         var localPeakL = 0f
         var localPeakR = 0f
@@ -418,7 +418,7 @@ class Binaural16DProcessor(val sampleRate: Int = 48_000) {
             val highR = stageInR - bassLpR
 
             val midHigh = (highL + highR) * 0.5
-            val sideHigh = (highL - highR) * 0.5 * (0.45 + 0.70 * stereoW)
+            val sideHigh = (highL - highR) * 0.5 * (0.35 + 0.65 * stereoW)
 
             midDelayBuf[writeIdx] = midHigh.toFloat()
             sideDelayBuf[writeIdx] = sideHigh.toFloat()
@@ -435,22 +435,25 @@ class Binaural16DProcessor(val sampleRate: Int = 48_000) {
 
             writeIdx = (writeIdx + 1) and delayMask
 
-            // Deep, crystal-clean constant-power equal-power 16D pan law:
-            // Full ear-to-ear sweep (unmistakable 16D) with zero center dip or pumping.
-            val farFloor = 0.22 + (1.0 - depth) * 0.58
+            // Authentic viral YouTube 16D pan law:
+            // Far ear drops cleanly (~6% at depth 100%) while near ear holds full clarity,
+            // wrapping smoothly into the opposite ear with lush hall reverb tails.
+            val farFloor = 0.06 + (1.0 - depth) * 0.64
             val eqPanL = farFloor + (1.0 - farFloor) * smoothPanL
             val eqPanR = farFloor + (1.0 - farFloor) * smoothPanR
 
-            var earL = (shadowL.process(midAtL) * smoothGainL + shadowSideL.process(sideAtL) * 0.85) * eqPanL
-            var earR = (shadowR.process(midAtR) * smoothGainR - shadowSideR.process(sideAtR) * 0.85) * eqPanR
+            var earL = (shadowL.process(midAtL) * smoothGainL + shadowSideL.process(sideAtL) * 0.72) * eqPanL
+            var earR = (shadowR.process(midAtR) * smoothGainR - shadowSideR.process(sideAtR) * 0.72) * eqPanR
 
             earL = pinnaElevL.process(pinnaFrontBackL.process(earL))
             earR = pinnaElevR.process(pinnaFrontBackR.process(earR))
             earL = rearLpL.process(earL)
             earR = rearLpR.process(earR)
 
-            val bassPanL = 0.62 + 0.38 * smoothPanL
-            val bassPanR = 0.62 + 0.38 * smoothPanR
+            // Let bass move smoothly around the head like real 16D videos while staying warm
+            val bassPanFloor = 0.20 + (1.0 - depth) * 0.55
+            val bassPanL = bassPanFloor + (1.0 - bassPanFloor) * smoothPanL
+            val bassPanR = bassPanFloor + (1.0 - bassPanFloor) * smoothPanR
             val bassMixL = alignedBassL * (bassAnchor + (1.0 - bassAnchor) * bassPanL)
             val bassMixR = alignedBassR * (bassAnchor + (1.0 - bassAnchor) * bassPanR)
 
@@ -496,11 +499,11 @@ class Binaural16DProcessor(val sampleRate: Int = 48_000) {
             val mixedR: Double
             if (isLive) {
                 // Unified Live Mode:
-                // Orbit BOTH the anti-double 16D bus and the wet-only reverb tail around the listener
+                // Orbit BOTH the anti-double 16D bus and the wet-only hall reverb tail sharply around your head
                 // with zero extra dry copy added on top of Android's original playback stream.
-                val orbitGain = (0.48 + blend * 0.48) * smoothWet
+                val orbitGain = (0.52 + blend * 0.52) * smoothWet
                 reverb.processStereo(dryL, dryR, reverbOut) // wet-only in Live Mode
-                val revOrbitFloor = 0.35 + (1.0 - depth) * 0.55
+                val revOrbitFloor = 0.14 + (1.0 - depth) * 0.55
                 val revPanL = revOrbitFloor + (1.0 - revOrbitFloor) * smoothPanL
                 val revPanR = revOrbitFloor + (1.0 - revOrbitFloor) * smoothPanR
                 val revScaleL = if (smoothWet > 0.01) revPanL else 1.0
@@ -599,24 +602,24 @@ class Binaural16DProcessor(val sampleRate: Int = 48_000) {
         shadowSideL.configure((1.0 - 0.62 * shadowAmount * sinAz).coerceIn(0.20, 1.80), w0, sampleRate.toDouble())
         shadowSideR.configure((1.0 + 0.62 * shadowAmount * sinAz).coerceIn(0.20, 1.80), w0, sampleRate.toDouble())
 
-        // Rich, smooth, unmistakable spherical ILD + rear proximity cues
-        val ildDb = 4.4 * shadowAmount * depth * sinAz
-        val rearProxDb = if (cosAz < 0.0) cosAz * 1.15 * depth else cosAz * 0.42 * depth
+        // Dramatic viral 16D spherical ILD + rear skull proximity cues
+        val ildDb = 6.2 * shadowAmount * depth * sinAz
+        val rearProxDb = if (cosAz < 0.0) cosAz * 2.4 * depth else cosAz * 0.7 * depth
         nearGainR = dbToLin(ildDb + rearProxDb)
         nearGainL = dbToLin(-ildDb + rearProxDb)
 
-        val fbDb = (if (cosAz >= 0.0) cosAz * 2.8 else cosAz * 6.4) * depth
-        val fbFreq = if (cosAz >= 0.0) 3250.0 else 2750.0
-        val fbQ = if (cosAz >= 0.0) 0.95 else 1.25
+        val fbDb = (if (cosAz >= 0.0) cosAz * 3.4 else cosAz * 7.8) * depth
+        val fbFreq = if (cosAz >= 0.0) 3250.0 else 2650.0
+        val fbQ = if (cosAz >= 0.0) 0.92 else 1.25
         pinnaFrontBackL.setPeaking(fbFreq, fbQ, fbDb, sampleRate.toDouble())
         pinnaFrontBackR.setPeaking(fbFreq, fbQ, fbDb, sampleRate.toDouble())
 
-        val elevDb = sin(effEl) * 5.2 * depth
-        pinnaElevL.setHighShelf(6600.0, 0.72, elevDb, sampleRate.toDouble())
-        pinnaElevR.setHighShelf(6600.0, 0.72, elevDb, sampleRate.toDouble())
+        val elevDb = sin(effEl) * 5.8 * depth
+        pinnaElevL.setHighShelf(6400.0, 0.72, elevDb, sampleRate.toDouble())
+        pinnaElevR.setHighShelf(6400.0, 0.72, elevDb, sampleRate.toDouble())
 
-        val rearAmt = max(0.0, -cosAz) * depth * (0.58 + 0.42 * shadowAmount)
-        val rearCutoff = (18_500.0 - rearAmt * 12_800.0).coerceAtLeast(5_400.0)
+        val rearAmt = max(0.0, -cosAz) * depth * (0.62 + 0.38 * shadowAmount)
+        val rearCutoff = (18_500.0 - rearAmt * 14_700.0).coerceAtLeast(3_800.0)
         rearLpL.setCutoff(rearCutoff, sampleRate.toDouble())
         rearLpR.setCutoff(rearCutoff, sampleRate.toDouble())
     }
@@ -653,8 +656,8 @@ class Binaural16DProcessor(val sampleRate: Int = 48_000) {
 
     private fun softLimit(x: Double): Double {
         if (!x.isFinite()) return 0.0
-        if (abs(x) <= 0.72) return x
-        return (tanh(x * 0.88) * 0.94).coerceIn(-0.94, 0.94)
+        if (abs(x) <= 0.78) return x
+        return (tanh(x * 0.86) * 0.95).coerceIn(-0.95, 0.95)
     }
 
     companion object {
