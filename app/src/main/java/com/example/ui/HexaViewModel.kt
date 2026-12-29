@@ -14,7 +14,6 @@ import com.example.audio.Binaural16DAudioPlayer
 import com.example.audio.Binaural16DParams
 import com.example.audio.Binaural16DService
 import com.example.audio.BinauralTelemetry
-import com.example.audio.LiveCaptureMode
 import com.example.audio.LosslessParams
 import com.example.audio.MotionPattern
 import com.example.audio.NavTab
@@ -34,7 +33,6 @@ import kotlinx.coroutines.launch
 data class Live16DUiState(
     val activeTab: NavTab = NavTab.HOME,
     val sourceMode: AudioSourceMode = AudioSourceMode.LIVE_CAPTURE,
-    val liveCaptureMode: LiveCaptureMode = LiveCaptureMode.ANTI_DOUBLE,
     val params: Binaural16DParams = Binaural16DParams(),
     val reverb: ReverbParams = ReverbParams(),
     val lossless: LosslessParams = LosslessParams(),
@@ -43,7 +41,7 @@ data class Live16DUiState(
     val isTestPlaying: Boolean = false,
     val isCaptureActive: Boolean = false,
     val isCapturePaused: Boolean = false,
-    val captureStatusText: String = "Anti-Double Mode ON (Zero Echo)",
+    val captureStatusText: String = "Unified Live 16D · Anti-Double + Full HRTF",
     val captureDrmSilentHint: Boolean = false,
     val customWallpaperUri: String = "",
     val wallpaperDim: Float = 0.40f,
@@ -66,7 +64,6 @@ class HexaViewModel(application: Application) : AndroidViewModel(application) {
         val existing = Binaural16DService.sharedPlayerInstance
         player = existing ?: Binaural16DAudioPlayer(
             context = application.applicationContext,
-            processor = Binaural16DService.sharedProcessor,
             onSongStateChanged = { song ->
                 _uiState.update { it.copy(songState = song) }
             },
@@ -126,28 +123,6 @@ class HexaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectSource(mode: AudioSourceMode) {
         _uiState.update { it.copy(sourceMode = mode) }
-    }
-
-    fun setLiveCaptureMode(mode: LiveCaptureMode) {
-        val wetOnly = mode == LiveCaptureMode.ANTI_DOUBLE
-        _uiState.update {
-            it.copy(
-                liveCaptureMode = mode,
-                captureStatusText = if (it.isCaptureActive) {
-                    if (wetOnly) "Anti-Double ON" else "Full 16D ON"
-                } else {
-                    mode.subtitle
-                }
-            )
-        }
-        if (_uiState.value.isCaptureActive) {
-            val ctx = getApplication<Application>()
-            val intent = Intent(ctx, Binaural16DService::class.java).apply {
-                action = Binaural16DService.ACTION_SET_CAPTURE_MODE
-                putExtra(Binaural16DService.EXTRA_WET_ONLY, wetOnly)
-            }
-            ctx.startService(intent)
-        }
     }
 
     fun toggleMaster16D() {
@@ -252,13 +227,11 @@ class HexaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun startCaptureWithResult(resultCode: Int, data: Intent) {
         player.stopAll()
-        val wetOnly = _uiState.value.liveCaptureMode == LiveCaptureMode.ANTI_DOUBLE
         val ctx = getApplication<Application>()
         val intent = Intent(ctx, Binaural16DService::class.java).apply {
             action = Binaural16DService.ACTION_START_CAPTURE
             putExtra(Binaural16DService.EXTRA_RESULT_CODE, resultCode)
             putExtra(Binaural16DService.EXTRA_RESULT_DATA, data)
-            putExtra(Binaural16DService.EXTRA_WET_ONLY, wetOnly)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             ContextCompat.startForegroundService(ctx, intent)

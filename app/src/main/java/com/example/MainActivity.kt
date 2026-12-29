@@ -196,7 +196,6 @@ private fun Live16DRootApp(vm: HexaViewModel = viewModel()) {
                             NavTab.HOME -> HomeScreen(
                                 state = state,
                                 onSelectSource = vm::selectSource,
-                                onSelectLiveCaptureMode = vm::setLiveCaptureMode,
                                 onRefreshAdb = vm::refreshAdbDiagnostics,
                                 onToggleMaster16D = vm::toggleMaster16D,
                                 onSelectPattern = vm::selectPattern,

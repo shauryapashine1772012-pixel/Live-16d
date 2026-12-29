@@ -36,6 +36,7 @@ class AudioPreferencesRepository(private val context: Context) {
         val ELEVATION = floatPreferencesKey("elevation")
         val BASS_WARMTH = floatPreferencesKey("bass_warmth")
         val STEREO_WIDTH = floatPreferencesKey("stereo_width")
+        val LIVE_BLEND = floatPreferencesKey("live_blend")
 
         val REVERB_ENABLED = booleanPreferencesKey("reverb_enabled")
         val REVERB_PRESET = stringPreferencesKey("reverb_preset")
@@ -77,7 +78,8 @@ class AudioPreferencesRepository(private val context: Context) {
                 externalization = prefs[Keys.EXTERNALIZATION] ?: defB.externalization,
                 elevationRange = prefs[Keys.ELEVATION] ?: defB.elevationRange,
                 bassWarmth = prefs[Keys.BASS_WARMTH] ?: defB.bassWarmth,
-                stereoWidth = prefs[Keys.STEREO_WIDTH] ?: defB.stereoWidth
+                stereoWidth = prefs[Keys.STEREO_WIDTH] ?: defB.stereoWidth,
+                liveBlend = prefs[Keys.LIVE_BLEND] ?: defB.liveBlend
             ),
             reverb = ReverbParams(
                 enabled = prefs[Keys.REVERB_ENABLED] ?: defR.enabled,
@@ -114,6 +116,7 @@ class AudioPreferencesRepository(private val context: Context) {
             p[Keys.ELEVATION] = b.elevationRange
             p[Keys.BASS_WARMTH] = b.bassWarmth
             p[Keys.STEREO_WIDTH] = b.stereoWidth
+            p[Keys.LIVE_BLEND] = b.liveBlend
         }
     }
 

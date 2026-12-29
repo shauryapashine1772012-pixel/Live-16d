@@ -31,23 +31,9 @@ enum class AudioSourceMode(
     val label: String,
     val badge: String
 ) {
-    LIVE_CAPTURE(label = "Live Apps", badge = "ANTI-ECHO"),
+    LIVE_CAPTURE(label = "Live Apps", badge = "LIVE 16D"),
     SONG_FILE(label = "My Song", badge = "PURE 16D"),
     TEST_AUDIO(label = "Test 16D", badge = "INSTANT")
-}
-
-enum class LiveCaptureMode(
-    val label: String,
-    val subtitle: String
-) {
-    ANTI_DOUBLE(
-        label = "Anti-Double",
-        subtitle = "Zero echo — wet reverb + orbiting 16D air on top of Android audio"
-    ),
-    FULL_16D(
-        label = "Full 16D",
-        subtitle = "Maximum HRTF 360° orbit — best when source volume is low or muted"
-    )
 }
 
 data class Binaural16DParams(
@@ -55,12 +41,13 @@ data class Binaural16DParams(
     val pattern: MotionPattern = MotionPattern.ORBIT_360,
     val speedHz: Float = 0.12f,
     val depth: Float = 0.96f,
-    val headShadow: Float = 0.90f,
-    val externalization: Float = 0.25f,
+    val headShadow: Float = 0.92f,
+    val externalization: Float = 0.0f,
     val elevationRange: Float = 0.65f,
-    val bassWarmth: Float = 0.48f,
-    val stereoWidth: Float = 0.86f,
-    val outputGain: Float = 1.02f
+    val bassWarmth: Float = 0.45f,
+    val stereoWidth: Float = 0.88f,
+    val outputGain: Float = 1.00f,
+    val liveBlend: Float = 0.55f
 )
 
 data class BinauralTelemetry(

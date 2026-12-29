@@ -24,10 +24,10 @@ import kotlin.math.sin
 
 class Binaural16DAudioPlayer(
     private val context: Context,
-    val processor: Binaural16DProcessor,
     private val onSongStateChanged: (SongPlaybackState) -> Unit,
     private val onTestPlayingChanged: (Boolean) -> Unit
 ) {
+    private val processor get() = Binaural16DService.sharedProcessor
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var playbackJob: Job? = null
     private var activeTrack: AudioTrack? = null
@@ -166,7 +166,7 @@ class Binaural16DAudioPlayer(
     private fun startSongPlayback(resumeFromMs: Long = 0L) {
         val uri = selectedUri ?: return
         stopAll()
-        processor.setWetOnlyMode(false)
+        processor.setLiveMode(false)
         processor.setPaused(false)
         processor.resetState()
         isSongPlaying = true
@@ -303,38 +303,43 @@ class Binaural16DAudioPlayer(
                                 }
                                 shortBuf.get(rawShorts, 0, sampleCount)
 
-                                var outFrames = 0
                                 val maxOutFrames = stereoInScratch.size / 2
                                 val srcMaxIdx = frameCountIn - 1
+                                val safeRatio = ratio.coerceAtLeast(0.1)
 
-                                while (resamplePos < frameCountIn - 1 && outFrames < maxOutFrames) {
-                                    val i0 = floor(resamplePos).toInt().coerceIn(0, srcMaxIdx)
-                                    val i1 = (i0 + 1).coerceIn(0, srcMaxIdx)
-                                    val frac = resamplePos - i0
+                                while (resamplePos < frameCountIn - 1 && isActive && isSongPlaying) {
+                                    var outFrames = 0
+                                    while (resamplePos < frameCountIn - 1 && outFrames < maxOutFrames) {
+                                        val i0 = floor(resamplePos).toInt().coerceIn(0, srcMaxIdx)
+                                        val i1 = (i0 + 1).coerceIn(0, srcMaxIdx)
+                                        val frac = resamplePos - i0
 
-                                    val l0 = rawShorts[i0 * srcChannels]
-                                    val r0 = if (srcChannels > 1) rawShorts[i0 * srcChannels + 1] else l0
-                                    val l1 = rawShorts[i1 * srcChannels]
-                                    val r1 = if (srcChannels > 1) rawShorts[i1 * srcChannels + 1] else l1
+                                        val l0 = rawShorts[i0 * srcChannels]
+                                        val r0 = if (srcChannels > 1) rawShorts[i0 * srcChannels + 1] else l0
+                                        val l1 = rawShorts[i1 * srcChannels]
+                                        val r1 = if (srcChannels > 1) rawShorts[i1 * srcChannels + 1] else l1
 
-                                    val sL = (l0 + (l1 - l0) * frac).toInt().coerceIn(-32768, 32767).toShort()
-                                    val sR = (r0 + (r1 - r0) * frac).toInt().coerceIn(-32768, 32767).toShort()
+                                        val sL = (l0 + (l1 - l0) * frac).toInt().coerceIn(-32768, 32767).toShort()
+                                        val sR = (r0 + (r1 - r0) * frac).toInt().coerceIn(-32768, 32767).toShort()
 
-                                    stereoInScratch[outFrames * 2] = sL
-                                    stereoInScratch[outFrames * 2 + 1] = sR
-                                    outFrames++
-                                    resamplePos += ratio
+                                        stereoInScratch[outFrames * 2] = sL
+                                        stereoInScratch[outFrames * 2 + 1] = sR
+                                        outFrames++
+                                        resamplePos += safeRatio
+                                    }
+
+                                    if (outFrames > 0) {
+                                        processor.processStereoShorts(
+                                            stereoInScratch,
+                                            stereoOutScratch,
+                                            outFrames
+                                        )
+                                        track.write(stereoOutScratch, 0, outFrames * 2, AudioTrack.WRITE_BLOCKING)
+                                    } else {
+                                        break
+                                    }
                                 }
                                 resamplePos = (resamplePos - frameCountIn).coerceAtLeast(0.0)
-
-                                if (outFrames > 0) {
-                                    processor.processStereoShorts(
-                                        stereoInScratch,
-                                        stereoOutScratch,
-                                        outFrames
-                                    )
-                                    track.write(stereoOutScratch, 0, outFrames * 2)
-                                }
                             }
                         }
 
@@ -376,7 +381,7 @@ class Binaural16DAudioPlayer(
 
     private fun startTestAudio() {
         stopAll()
-        processor.setWetOnlyMode(false)
+        processor.setLiveMode(false)
         processor.setPaused(false)
         processor.resetState()
         isTestPlaying = true
@@ -449,7 +454,7 @@ class Binaural16DAudioPlayer(
                     }
 
                     processor.processStereoShorts(stereoInScratch, stereoOutScratch, frameChunk)
-                    track.write(stereoOutScratch, 0, frameChunk * 2)
+                    track.write(stereoOutScratch, 0, frameChunk * 2, AudioTrack.WRITE_BLOCKING)
                 }
             } finally {
                 releaseTrack()

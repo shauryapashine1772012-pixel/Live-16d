@@ -75,9 +75,11 @@ class LosslessEnhancer(private val sampleRate: Int = 48_000) {
 
         fun process(x: Double): Double {
             val y = b0 * x + z1
-            z1 = b1 * x - a1 * y + z2
-            z2 = b2 * x - a2 * y
-            return y
+            val nz1 = b1 * x - a1 * y + z2
+            val nz2 = b2 * x - a2 * y
+            z1 = if (nz1.isFinite()) nz1 else 0.0
+            z2 = if (nz2.isFinite()) nz2 else 0.0
+            return if (y.isFinite()) y else 0.0
         }
 
         fun reset() {
@@ -176,17 +178,19 @@ class LosslessEnhancer(private val sampleRate: Int = 48_000) {
 
         val cleanL = subHpCoeff * (subHpY1L + inL - subHpX1L)
         subHpX1L = inL
-        subHpY1L = cleanL
+        subHpY1L = if (cleanL.isFinite()) cleanL else 0.0
 
         val cleanR = subHpCoeff * (subHpY1R + inR - subHpX1R)
         subHpX1R = inR
-        subHpY1R = cleanR
+        subHpY1R = if (cleanR.isFinite()) cleanR else 0.0
 
-        var procL = airShelfL.process(presenceL.process(deMudL.process(bassShelfL.process(cleanL))))
-        var procR = airShelfR.process(presenceR.process(deMudR.process(bassShelfR.process(cleanR))))
+        var procL = airShelfL.process(presenceL.process(deMudL.process(bassShelfL.process(subHpY1L))))
+        var procR = airShelfR.process(presenceR.process(deMudR.process(bassShelfR.process(subHpY1R))))
 
-        excLpL += excLpCoeff * (procL - excLpL)
-        excLpR += excLpCoeff * (procR - excLpR)
+        val nextExcL = excLpL + excLpCoeff * (procL - excLpL)
+        excLpL = if (nextExcL.isFinite()) nextExcL else 0.0
+        val nextExcR = excLpR + excLpCoeff * (procR - excLpR)
+        excLpR = if (nextExcR.isFinite()) nextExcR else 0.0
         val hiL = procL - excLpL
         val hiR = procR - excLpR
         val excAmt = targetAir * 0.14

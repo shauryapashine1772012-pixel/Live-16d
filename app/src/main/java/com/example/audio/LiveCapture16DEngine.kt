@@ -47,12 +47,8 @@ class LiveCapture16DEngine(
         activeProcessor?.setPaused(isPaused)
     }
 
-    fun setWetOnlyMode(wetOnly: Boolean) {
-        activeProcessor?.setWetOnlyMode(wetOnly)
-    }
-
     @SuppressLint("MissingPermission")
-    fun start(projection: MediaProjection, wetOnly: Boolean = true): Boolean {
+    fun start(projection: MediaProjection): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             dispatchStatus(false, "Live Apps capture requires Android 10 or newer", false)
             return false
@@ -147,12 +143,12 @@ class LiveCapture16DEngine(
         audioRecord = record
         audioTrack = track
         paused = false
-        proc.setWetOnlyMode(wetOnly)
+        proc.setLiveMode(true)
         proc.setPaused(false)
         proc.resetState()
         isRunning.set(true)
 
-        val modeLabel = if (wetOnly) "Anti-Double ON" else "Full 16D ON"
+        val modeLabel = "Live 16D ON"
 
         captureJob = scope.launch {
             Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)

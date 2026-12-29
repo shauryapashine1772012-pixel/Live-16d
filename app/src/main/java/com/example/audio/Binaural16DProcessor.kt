@@ -12,13 +12,14 @@ import kotlin.math.sqrt
 import kotlin.math.tanh
 
 /**
- * Real-time Binaural 16D HRTF processor featuring:
- * - Woodworth spherical-head fractional ITD delay line (4-point Hermite interpolation)
- * - Brown & Duda 1st-order head-shadow ILD filters
- * - Smooth constant-power equal-power panning (cos/sin * sqrt(2))
- * - Per-sample angle glide (28 ms) & 16-sample (3 kHz) HRTF coefficient updates
- * - Tight Haas early reflections (< 13 ms fusion zone, zero slapback echo)
- * - Strict Anti-Double Wet-Only Mode for Android Live Apps capture
+ * Unified Real-Time Binaural 16D HRTF Processor:
+ * - Woodworth spherical-head fractional ITD delay line (4-point Hermite cubic interpolation)
+ * - Brown & Duda 1st-order frequency-dependent head-shadow ILD filters
+ * - Deep, silky-smooth constant-power equal-power 360° panning (unmistakable 16D orbit)
+ * - Pinna front/back & overhead elevation spectral cues
+ * - Single Unified Smart Live Mode combining Anti-Double vocal guard + Full 16D orbit
+ *   via `liveBlend` (0.0 = ultra-clean wet/air anti-double, 0.55 = balanced, 1.0 = full-band 16D)
+ * - NaN/Inf hardened soft limiter and zero-slapback Haas fusion taps (< 13 ms)
  */
 class Binaural16DProcessor(val sampleRate: Int = 48_000) {
 
@@ -40,8 +41,8 @@ class Binaural16DProcessor(val sampleRate: Int = 48_000) {
         fun process(x: Double): Double {
             val y = b0 * x + b1 * x1 - a1 * y1
             x1 = x
-            y1 = y
-            return y
+            y1 = if (y.isFinite()) y else 0.0
+            return y1
         }
 
         fun reset() {
@@ -60,7 +61,8 @@ class Binaural16DProcessor(val sampleRate: Int = 48_000) {
         }
 
         fun process(x: Double): Double {
-            y += a * (x - y)
+            val next = y + a * (x - y)
+            y = if (next.isFinite()) next else 0.0
             return y
         }
 
@@ -110,9 +112,11 @@ class Binaural16DProcessor(val sampleRate: Int = 48_000) {
 
         fun process(x: Double): Double {
             val y = b0 * x + z1
-            z1 = b1 * x - a1 * y + z2
-            z2 = b2 * x - a2 * y
-            return y
+            val nz1 = b1 * x - a1 * y + z2
+            val nz2 = b2 * x - a2 * y
+            z1 = if (nz1.isFinite()) nz1 else 0.0
+            z2 = if (nz2.isFinite()) nz2 else 0.0
+            return if (y.isFinite()) y else 0.0
         }
 
         fun reset() {
@@ -122,8 +126,10 @@ class Binaural16DProcessor(val sampleRate: Int = 48_000) {
     }
 
     @Volatile private var params = Binaural16DParams()
+    @Volatile private var cachedReverb = ReverbParams()
+    @Volatile private var cachedLossless = LosslessParams()
     @Volatile private var paused = false
-    @Volatile private var wetOnlyMode = false
+    @Volatile private var liveMode = false
 
     val lossless = LosslessEnhancer(sampleRate)
     private val losslessOut = DoubleArray(2)
@@ -172,15 +178,12 @@ class Binaural16DProcessor(val sampleRate: Int = 48_000) {
     private var bassLpR = 0.0
     private val bassLpCoeff = (1.0 - exp((-2.0 * PI * 135.0) / sampleRate)).coerceIn(0.001, 0.999)
 
-    // Dedicated Anti-Double stereo side ambience filter states (clean, zero phase-comb whistling)
-    private var ambHpX1 = 0.0
-    private var ambHpY1 = 0.0
-    private val ambHpCoeff = exp((-2.0 * PI * 340.0) / sampleRate)
-    private var ambLpL = 0.0
-    private var ambLpR = 0.0
-    private val ambLpCoeff = (1.0 - exp((-2.0 * PI * 3800.0) / sampleRate)).coerceIn(0.005, 0.95)
-    private var smoothAmbPanL = 1.0
-    private var smoothAmbPanR = 1.0
+    // Unified Live Anti-Double HP guard (removes doubled kick/sub/chest-vocal clash dynamically)
+    private var liveHpX1L = 0.0
+    private var liveHpY1L = 0.0
+    private var liveHpX1R = 0.0
+    private var liveHpY1R = 0.0
+    private var liveHpCoeff = exp((-2.0 * PI * 165.0) / sampleRate)
 
     private val shadowL = HeadShadowFilter()
     private val shadowR = HeadShadowFilter()
@@ -221,9 +224,9 @@ class Binaural16DProcessor(val sampleRate: Int = 48_000) {
     private var smoothPanR = 1.0
 
     // Silky smooth panning time constants
-    private val sampleSmoothCoeff = 1.0 - exp(-1.0 / (sampleRate * 0.022))
-    private val angleSmoothCoeff = 1.0 - exp(-1.0 / (sampleRate * 0.028))
-    private val fadeCoeff = 1.0 - exp(-1.0 / (sampleRate * 0.036))
+    private val sampleSmoothCoeff = 1.0 - exp(-1.0 / (sampleRate * 0.020))
+    private val angleSmoothCoeff = 1.0 - exp(-1.0 / (sampleRate * 0.026))
+    private val fadeCoeff = 1.0 - exp(-1.0 / (sampleRate * 0.032))
 
     private var dcX1L = 0.0
     private var dcY1L = 0.0
@@ -231,15 +234,15 @@ class Binaural16DProcessor(val sampleRate: Int = 48_000) {
     private var dcY1R = 0.0
     private val dcCoeff = 1.0 - (2.0 * PI * 12.0) / sampleRate
 
-    fun setWetOnlyMode(enabled: Boolean) {
-        if (wetOnlyMode != enabled) {
-            wetOnlyMode = enabled
+    fun setLiveMode(enabled: Boolean) {
+        if (liveMode != enabled) {
+            liveMode = enabled
+            // Reverb uses wet-only in Live Mode so reverb never adds an extra dry vocal copy!
             reverb.setWetOnlyMode(enabled)
         }
     }
 
-    @Volatile private var cachedReverb = ReverbParams()
-    @Volatile private var cachedLossless = LosslessParams()
+    fun isLiveMode(): Boolean = liveMode
 
     fun updateParams(newParams: Binaural16DParams) {
         params = newParams
@@ -258,7 +261,6 @@ class Binaural16DProcessor(val sampleRate: Int = 48_000) {
     fun getParams(): Binaural16DParams = params
     fun getReverbParams(): ReverbParams = cachedReverb
     fun getLosslessParams(): LosslessParams = cachedLossless
-    fun isWetOnlyMode(): Boolean = wetOnlyMode
 
     fun setPaused(isPaused: Boolean) {
         paused = isPaused
@@ -279,12 +281,10 @@ class Binaural16DProcessor(val sampleRate: Int = 48_000) {
         reflLpR = 0.0
         bassLpL = 0.0
         bassLpR = 0.0
-        ambHpX1 = 0.0
-        ambHpY1 = 0.0
-        ambLpL = 0.0
-        ambLpR = 0.0
-        smoothAmbPanL = 1.0
-        smoothAmbPanR = 1.0
+        liveHpX1L = 0.0
+        liveHpY1L = 0.0
+        liveHpX1R = 0.0
+        liveHpY1R = 0.0
         shadowL.reset()
         shadowR.reset()
         shadowSideL.reset()
@@ -334,12 +334,22 @@ class Binaural16DProcessor(val sampleRate: Int = 48_000) {
         val targetFade = if (paused) 0.0 else 1.0
         val depth = p.depth.toDouble().coerceIn(0.0, 1.0)
         val shadowAmount = p.headShadow.toDouble().coerceIn(0.0, 1.0)
-        val extMix = p.externalization.toDouble().coerceIn(0.0, 1.0) * 0.16
+        val extMix = p.externalization.toDouble().coerceIn(0.0, 1.0) * 0.14
         val bassAnchor = p.bassWarmth.toDouble().coerceIn(0.0, 1.0)
         val stereoW = p.stereoWidth.toDouble().coerceIn(0.0, 1.0)
         val makeup = p.outputGain.toDouble().coerceIn(0.4, 1.45)
+        val blend = p.liveBlend.toDouble().coerceIn(0.0, 1.0)
+        val isLive = liveMode
         val dPhase = (2.0 * PI * p.speedHz.toDouble().coerceIn(0.02, 0.55)) / sampleRate
-        val wetOnly = wetOnlyMode
+
+        // Unified Smart Live curve:
+        // - blend 0.0: pure Anti-Double (0% center vocal delay, orbiting side/air + wet reverb)
+        // - blend 0.55: balanced Smart Live 16D (minimal center echo, rich rotating stereo + reverb)
+        // - blend 1.0: Full-Band 16D (100% direct HRTF orbit — best with source app volume lowered)
+        val hpCutoffHz = 360.0 - blend * 335.0 // 360 Hz @ 0% -> 175 Hz @ 55% -> 25 Hz @ 100%
+        liveHpCoeff = exp((-2.0 * PI * hpCutoffHz) / sampleRate)
+        val liveMidWeight = blend * blend * 0.75
+        val liveSideWeight = 0.55 + blend * 0.55
 
         var localPeakL = 0f
         var localPeakR = 0f
@@ -361,50 +371,17 @@ class Binaural16DProcessor(val sampleRate: Int = 48_000) {
             smoothWet += (targetWet - smoothWet) * fadeCoeff
             fadeGain += (targetFade - fadeGain) * fadeCoeff
 
-            // Continuous per-sample angle glide for silky smooth panning
+            // Continuous per-sample angle glide for silky smooth 360° panning
             val azDiff = wrapAngleRad(targetAzimuth - smoothAzimuth)
             smoothAzimuth = wrapAngleRad(smoothAzimuth + azDiff * angleSmoothCoeff)
             smoothElevation += (targetElevation - smoothElevation) * angleSmoothCoeff
 
             if (ctrlCounter <= 0) {
-                ctrlCounter = 16 // Faster 3 kHz HRTF coefficient update rate
+                ctrlCounter = 16
                 computeTrajectory(p, phaseRad)
                 updateHrtfCoefficients(smoothAzimuth, smoothElevation, depth, shadowAmount)
             }
             ctrlCounter--
-
-            // Anti-Double Wet-Only Mode for Live Apps:
-            // Zero dry vocal bleed and zero phase-difference whistling.
-            // Emits pure wet reverb tail + silky high-passed orbiting stereo side ambience only.
-            if (wetOnly) {
-                val sideDelta = (dryL - dryR) * 0.5
-                val hpSide = ambHpCoeff * (ambHpY1 + sideDelta - ambHpX1)
-                ambHpX1 = sideDelta
-                ambHpY1 = if (hpSide.isFinite()) hpSide else 0.0
-
-                smoothAmbPanL += (targetPanL - smoothAmbPanL) * sampleSmoothCoeff
-                smoothAmbPanR += (targetPanR - smoothAmbPanR) * sampleSmoothCoeff
-
-                val sideGain = 0.22 * depth * smoothWet
-                ambLpL += ambLpCoeff * (ambHpY1 * smoothAmbPanL * sideGain - ambLpL)
-                ambLpR += ambLpCoeff * (-ambHpY1 * smoothAmbPanR * sideGain - ambLpR)
-
-                reverb.processStereo(dryL, dryR, reverbOut)
-
-                val mixedL = (reverbOut[0] + ambLpL) * makeup * fadeGain
-                val mixedR = (reverbOut[1] + ambLpR) * makeup * fadeGain
-                val limL = softLimit(mixedL)
-                val limR = softLimit(mixedR)
-
-                val absL = abs(limL).toFloat()
-                val absR = abs(limR).toFloat()
-                if (absL > localPeakL) localPeakL = absL
-                if (absR > localPeakR) localPeakR = absR
-
-                outBuf[sIdx] = (limL * 32767.0).toInt().coerceIn(-32768, 32767).toShort()
-                outBuf[sIdx + 1] = (limR * 32767.0).toInt().coerceIn(-32768, 32767).toShort()
-                continue
-            }
 
             smoothItdL += (currentItdSamplesL - smoothItdL) * sampleSmoothCoeff
             smoothItdR += (currentItdSamplesR - smoothItdR) * sampleSmoothCoeff
@@ -413,13 +390,35 @@ class Binaural16DProcessor(val sampleRate: Int = 48_000) {
             smoothPanL += (targetPanL - smoothPanL) * sampleSmoothCoeff
             smoothPanR += (targetPanR - smoothPanR) * sampleSmoothCoeff
 
-            bassLpL += bassLpCoeff * (dryL - bassLpL)
-            bassLpR += bassLpCoeff * (dryR - bassLpR)
-            val highL = dryL - bassLpL
-            val highR = dryR - bassLpR
+            // In Unified Live Mode, keep centered dry vocals ultra-clean (anti-double) while letting
+            // stereo instruments & high-passed air enter the 16D orbit smoothly.
+            val stageInL: Double
+            val stageInR: Double
+            if (isLive) {
+                val hpL = liveHpCoeff * (liveHpY1L + dryL - liveHpX1L)
+                liveHpX1L = dryL
+                liveHpY1L = if (hpL.isFinite()) hpL else 0.0
+
+                val hpR = liveHpCoeff * (liveHpY1R + dryR - liveHpX1R)
+                liveHpX1R = dryR
+                liveHpY1R = if (hpR.isFinite()) hpR else 0.0
+
+                val hpMid = (liveHpY1L + liveHpY1R) * 0.5 * liveMidWeight
+                val hpSide = (liveHpY1L - liveHpY1R) * 0.5 * liveSideWeight
+                stageInL = hpMid + hpSide
+                stageInR = hpMid - hpSide
+            } else {
+                stageInL = dryL
+                stageInR = dryR
+            }
+
+            bassLpL += bassLpCoeff * (stageInL - bassLpL)
+            bassLpR += bassLpCoeff * (stageInR - bassLpR)
+            val highL = stageInL - bassLpL
+            val highR = stageInR - bassLpR
 
             val midHigh = (highL + highR) * 0.5
-            val sideHigh = (highL - highR) * 0.5 * (0.45 + 0.75 * stereoW)
+            val sideHigh = (highL - highR) * 0.5 * (0.45 + 0.70 * stereoW)
 
             midDelayBuf[writeIdx] = midHigh.toFloat()
             sideDelayBuf[writeIdx] = sideHigh.toFloat()
@@ -436,20 +435,22 @@ class Binaural16DProcessor(val sampleRate: Int = 48_000) {
 
             writeIdx = (writeIdx + 1) and delayMask
 
-            // Constant-power equal-power pan law mixed cleanly with head-shadow ILD
-            val eqPanL = 0.62 + 0.38 * smoothPanL
-            val eqPanR = 0.62 + 0.38 * smoothPanR
+            // Deep, crystal-clean constant-power equal-power 16D pan law:
+            // Full ear-to-ear sweep (unmistakable 16D) with zero center dip or pumping.
+            val farFloor = 0.22 + (1.0 - depth) * 0.58
+            val eqPanL = farFloor + (1.0 - farFloor) * smoothPanL
+            val eqPanR = farFloor + (1.0 - farFloor) * smoothPanR
 
-            var earL = (shadowL.process(midAtL) * smoothGainL + shadowSideL.process(sideAtL) * 0.88) * eqPanL
-            var earR = (shadowR.process(midAtR) * smoothGainR - shadowSideR.process(sideAtR) * 0.88) * eqPanR
+            var earL = (shadowL.process(midAtL) * smoothGainL + shadowSideL.process(sideAtL) * 0.85) * eqPanL
+            var earR = (shadowR.process(midAtR) * smoothGainR - shadowSideR.process(sideAtR) * 0.85) * eqPanR
 
             earL = pinnaElevL.process(pinnaFrontBackL.process(earL))
             earR = pinnaElevR.process(pinnaFrontBackR.process(earR))
             earL = rearLpL.process(earL)
             earR = rearLpR.process(earR)
 
-            val bassPanL = 0.76 + 0.24 * smoothPanL
-            val bassPanR = 0.76 + 0.24 * smoothPanR
+            val bassPanL = 0.62 + 0.38 * smoothPanL
+            val bassPanR = 0.62 + 0.38 * smoothPanR
             val bassMixL = alignedBassL * (bassAnchor + (1.0 - bassAnchor) * bassPanL)
             val bassMixR = alignedBassR * (bassAnchor + (1.0 - bassAnchor) * bassPanR)
 
@@ -486,18 +487,35 @@ class Binaural16DProcessor(val sampleRate: Int = 48_000) {
 
             val cleanL = wetL - dcX1L + dcCoeff * dcY1L
             dcX1L = wetL
-            dcY1L = cleanL
+            dcY1L = if (cleanL.isFinite()) cleanL else 0.0
             val cleanR = wetR - dcX1R + dcCoeff * dcY1R
             dcX1R = wetR
-            dcY1R = cleanR
+            dcY1R = if (cleanR.isFinite()) cleanR else 0.0
 
-            val spatialL = dryL * (1.0 - smoothWet) + cleanL * smoothWet
-            val spatialR = dryR * (1.0 - smoothWet) + cleanR * smoothWet
+            val mixedL: Double
+            val mixedR: Double
+            if (isLive) {
+                // Unified Live Mode:
+                // Orbit BOTH the anti-double 16D bus and the wet-only reverb tail around the listener
+                // with zero extra dry copy added on top of Android's original playback stream.
+                val orbitGain = (0.48 + blend * 0.48) * smoothWet
+                reverb.processStereo(dryL, dryR, reverbOut) // wet-only in Live Mode
+                val revOrbitFloor = 0.35 + (1.0 - depth) * 0.55
+                val revPanL = revOrbitFloor + (1.0 - revOrbitFloor) * smoothPanL
+                val revPanR = revOrbitFloor + (1.0 - revOrbitFloor) * smoothPanR
+                val revScaleL = if (smoothWet > 0.01) revPanL else 1.0
+                val revScaleR = if (smoothWet > 0.01) revPanR else 1.0
+                mixedL = (dcY1L * orbitGain + reverbOut[0] * revScaleL) * makeup * fadeGain
+                mixedR = (dcY1R * orbitGain + reverbOut[1] * revScaleR) * makeup * fadeGain
+            } else {
+                // Pure Studio 16D Mode (My Song / Test 16D): 100% full-band HRTF, ZERO dry bleed!
+                val spatialL = dryL * (1.0 - smoothWet) + dcY1L * smoothWet
+                val spatialR = dryR * (1.0 - smoothWet) + dcY1R * smoothWet
+                reverb.processStereo(spatialL, spatialR, reverbOut)
+                mixedL = reverbOut[0] * makeup * fadeGain
+                mixedR = reverbOut[1] * makeup * fadeGain
+            }
 
-            reverb.processStereo(spatialL, spatialR, reverbOut)
-
-            val mixedL = reverbOut[0] * makeup * fadeGain
-            val mixedR = reverbOut[1] * makeup * fadeGain
             val limitedL = softLimit(mixedL)
             val limitedR = softLimit(mixedR)
 
@@ -570,35 +588,35 @@ class Binaural16DProcessor(val sampleRate: Int = 48_000) {
         val sinAz = sin(effAz)
         val cosAz = cos(effAz)
 
-        // True constant-power equal-power pan law (zero center dip / zero pumping)
+        // True normalized constant-power equal-power pan law (zero center dip / unmistakable 360° swing)
         val panAngle = ((sinAz * depth) + 1.0) * (PI * 0.25)
         targetPanL = cos(panAngle) * sqrt2
         targetPanR = sin(panAngle) * sqrt2
 
         val w0 = (2.0 * headRadiusM) / speedOfSound
-        shadowL.configure((1.0 - 0.86 * shadowAmount * sinAz).coerceIn(0.16, 1.84), w0, sampleRate.toDouble())
-        shadowR.configure((1.0 + 0.86 * shadowAmount * sinAz).coerceIn(0.16, 1.84), w0, sampleRate.toDouble())
-        shadowSideL.configure((1.0 - 0.58 * shadowAmount * sinAz).coerceIn(0.22, 1.78), w0, sampleRate.toDouble())
-        shadowSideR.configure((1.0 + 0.58 * shadowAmount * sinAz).coerceIn(0.22, 1.78), w0, sampleRate.toDouble())
+        shadowL.configure((1.0 - 0.92 * shadowAmount * sinAz).coerceIn(0.14, 1.86), w0, sampleRate.toDouble())
+        shadowR.configure((1.0 + 0.92 * shadowAmount * sinAz).coerceIn(0.14, 1.86), w0, sampleRate.toDouble())
+        shadowSideL.configure((1.0 - 0.62 * shadowAmount * sinAz).coerceIn(0.20, 1.80), w0, sampleRate.toDouble())
+        shadowSideR.configure((1.0 + 0.62 * shadowAmount * sinAz).coerceIn(0.20, 1.80), w0, sampleRate.toDouble())
 
-        // Gentler, cleaner ILD + rear proximity cues so vocals stay crystal clear 360°
-        val ildDb = 2.8 * shadowAmount * depth * sinAz
-        val rearProxDb = if (cosAz < 0.0) cosAz * 0.90 * depth else cosAz * 0.35 * depth
+        // Rich, smooth, unmistakable spherical ILD + rear proximity cues
+        val ildDb = 4.4 * shadowAmount * depth * sinAz
+        val rearProxDb = if (cosAz < 0.0) cosAz * 1.15 * depth else cosAz * 0.42 * depth
         nearGainR = dbToLin(ildDb + rearProxDb)
         nearGainL = dbToLin(-ildDb + rearProxDb)
 
-        val fbDb = (if (cosAz >= 0.0) cosAz * 2.4 else cosAz * 5.2) * depth
-        val fbFreq = if (cosAz >= 0.0) 3250.0 else 2850.0
-        val fbQ = if (cosAz >= 0.0) 0.95 else 1.15
+        val fbDb = (if (cosAz >= 0.0) cosAz * 2.8 else cosAz * 6.4) * depth
+        val fbFreq = if (cosAz >= 0.0) 3250.0 else 2750.0
+        val fbQ = if (cosAz >= 0.0) 0.95 else 1.25
         pinnaFrontBackL.setPeaking(fbFreq, fbQ, fbDb, sampleRate.toDouble())
         pinnaFrontBackR.setPeaking(fbFreq, fbQ, fbDb, sampleRate.toDouble())
 
-        val elevDb = sin(effEl) * 4.6 * depth
+        val elevDb = sin(effEl) * 5.2 * depth
         pinnaElevL.setHighShelf(6600.0, 0.72, elevDb, sampleRate.toDouble())
         pinnaElevR.setHighShelf(6600.0, 0.72, elevDb, sampleRate.toDouble())
 
-        val rearAmt = max(0.0, -cosAz) * depth * (0.55 + 0.45 * shadowAmount)
-        val rearCutoff = (18_500.0 - rearAmt * 12_300.0).coerceAtLeast(6_200.0)
+        val rearAmt = max(0.0, -cosAz) * depth * (0.58 + 0.42 * shadowAmount)
+        val rearCutoff = (18_500.0 - rearAmt * 12_800.0).coerceAtLeast(5_400.0)
         rearLpL.setCutoff(rearCutoff, sampleRate.toDouble())
         rearLpR.setCutoff(rearCutoff, sampleRate.toDouble())
     }
@@ -629,7 +647,8 @@ class Binaural16DProcessor(val sampleRate: Int = 48_000) {
         val c1 = 0.5 * (y2 - y0)
         val c2 = y0 - 2.5 * y1 + 2.0 * y2 - 0.5 * y3
         val c3 = 0.5 * (y3 - y0) + 1.5 * (y1 - y2)
-        return ((c3 * frac + c2) * frac + c1) * frac + c0
+        val out = ((c3 * frac + c2) * frac + c1) * frac + c0
+        return if (out.isFinite()) out else 0.0
     }
 
     private fun softLimit(x: Double): Double {

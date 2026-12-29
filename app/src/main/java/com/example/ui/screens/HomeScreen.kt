@@ -56,7 +56,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.audio.AudioSourceMode
 import com.example.audio.Binaural16DParams
-import com.example.audio.LiveCaptureMode
 import com.example.audio.LosslessParams
 import com.example.audio.MotionPattern
 import com.example.audio.ReverbParams
@@ -96,7 +95,6 @@ private fun formatTime(ms: Long): String {
 fun HomeScreen(
     state: Live16DUiState,
     onSelectSource: (AudioSourceMode) -> Unit,
-    onSelectLiveCaptureMode: (LiveCaptureMode) -> Unit,
     onRefreshAdb: () -> Unit,
     onToggleMaster16D: () -> Unit,
     onSelectPattern: (MotionPattern) -> Unit,
@@ -258,47 +256,25 @@ fun HomeScreen(
                                 accentColor = AmberSilk
                             )
                             Spacer(Modifier.height(10.dp))
-                            // Mode toggle: Anti-Double (Zero Echo) vs Full 16D Orbit
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                LiveCaptureMode.entries.forEach { mode ->
-                                    val selected = state.liveCaptureMode == mode
-                                    Surface(
-                                        onClick = { onSelectLiveCaptureMode(mode) },
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = if (selected) AmberSilk.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.05f),
-                                        border = BorderStroke(
-                                            1.dp,
-                                            if (selected) AmberSilk else Color.White.copy(alpha = 0.16f)
-                                        ),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 48.dp)
-                                            .testTag("capture_mode_${mode.name.lowercase()}")
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
-                                            Text(
-                                                text = mode.label,
-                                                style = MaterialTheme.typography.labelMedium.copy(
-                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                                ),
-                                                color = if (selected) TextPrimary else TextSecondary,
-                                                maxLines = 1
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            Spacer(Modifier.height(10.dp))
+                            StudioSliderRow(
+                                label = "Live 16D Blend (Anti-Double ↔ Full)",
+                                valueText = "${(state.params.liveBlend * 100).roundToInt()}%",
+                                value = state.params.liveBlend,
+                                valueRange = 0f..1f,
+                                onValueChange = { v -> onUpdateParam { it.copy(liveBlend = v) } },
+                                accentColor = AmberSilk,
+                                enabled = state.params.enabled,
+                                helperText = "Left = zero-echo vocal anti-double · 55% = balanced Live 16D · Right = max full-band 16D (lower source app volume)"
+                            )
+                            Spacer(Modifier.height(6.dp))
                             Text(
                                 text = when {
                                     state.captureDrmSilentHint ->
                                         "No capturable audio detected. Some DRM apps block capture — try YouTube/Games or use My Song for 100% pure 16D."
-                                    state.liveCaptureMode == LiveCaptureMode.ANTI_DOUBLE && !state.reverb.enabled ->
-                                        "Anti-Double ON (zero echo/feedback). Turn ON Reverb below for wide 16D space, or pick Full 16D with source muted."
-                                    else -> state.liveCaptureMode.subtitle
+                                    state.params.liveBlend < 0.3f && !state.reverb.enabled ->
+                                        "Anti-Double focused (zero echo/feedback). Turn ON Reverb below for wider 16D space, or slide right for stronger orbit."
+                                    else ->
+                                        "Unified Smart Live 16D combines anti-double filtering and full HRTF orbit with zero self-capture feedback."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = if (state.captureDrmSilentHint) AmberSilk else TextSecondary

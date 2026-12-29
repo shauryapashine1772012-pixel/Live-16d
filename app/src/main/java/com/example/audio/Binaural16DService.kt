@@ -29,7 +29,6 @@ class Binaural16DService : Service() {
     private var captureEngine: LiveCapture16DEngine? = null
     private var isCaptureRunning = false
     private var isCapturePaused = false
-    private var currentWetOnly = true
 
     override fun onCreate() {
         super.onCreate()
@@ -50,9 +49,6 @@ class Binaural16DService : Service() {
                     @Suppress("DEPRECATION")
                     intent.getParcelableExtra(EXTRA_RESULT_DATA)
                 }
-                val wetOnly = intent.getBooleanExtra(EXTRA_WET_ONLY, true)
-                currentWetOnly = wetOnly
-
                 // Validate projection result BEFORE calling startForeground(MEDIA_PROJECTION)
                 // so Android 14+ never throws SecurityException on cancelled consent.
                 if (resultData == null || resultCode != Activity.RESULT_OK) {
@@ -61,7 +57,7 @@ class Binaural16DService : Service() {
                     return START_NOT_STICKY
                 }
 
-                if (!startForegroundCompat(isProjection = true, subtitle = if (wetOnly) "Live Apps Anti-Double 16D" else "Live Apps Full 16D")) {
+                if (!startForegroundCompat(isProjection = true, subtitle = "Live Apps 16D active")) {
                     statusListener?.invoke(false, false, "Foreground service blocked — check permissions", false)
                     stopSelfSafely()
                     return START_NOT_STICKY
@@ -70,7 +66,7 @@ class Binaural16DService : Service() {
 
                 // Stop local player cleanly before capture starts (zero overlap)
                 sharedPlayerInstance?.stopAll()
-                sharedProcessor.setWetOnlyMode(wetOnly)
+                sharedProcessor.setLiveMode(true)
 
                 val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
                 val projection = try {
@@ -107,21 +103,9 @@ class Binaural16DService : Service() {
                     }
                 }
                 captureEngine = engine
-                val started = engine.start(projection, wetOnly = wetOnly)
+                val started = engine.start(projection)
                 if (!started) {
                     stopSelfSafely()
-                }
-            }
-
-            ACTION_SET_CAPTURE_MODE -> {
-                val wetOnly = intent.getBooleanExtra(EXTRA_WET_ONLY, true)
-                currentWetOnly = wetOnly
-                if (isCaptureRunning) {
-                    captureEngine?.setWetOnlyMode(wetOnly)
-                    sharedProcessor.setWetOnlyMode(wetOnly)
-                    val label = if (wetOnly) "Anti-Double ON" else "Full 16D ON"
-                    statusListener?.invoke(true, isCapturePaused, label, false)
-                    updateNotification(subtitle = label, paused = isCapturePaused)
                 }
             }
 
@@ -129,13 +113,7 @@ class Binaural16DService : Service() {
                 if (isCaptureRunning) {
                     isCapturePaused = !isCapturePaused
                     captureEngine?.setPaused(isCapturePaused)
-                    val label = if (isCapturePaused) {
-                        "Paused · Tap Resume"
-                    } else if (currentWetOnly) {
-                        "Anti-Double ON"
-                    } else {
-                        "Full 16D ON"
-                    }
+                    val label = if (isCapturePaused) "Paused · Tap Resume" else "Live 16D ON"
                     statusListener?.invoke(true, isCapturePaused, label, false)
                     updateNotification(subtitle = label, paused = isCapturePaused)
                 } else {
@@ -156,7 +134,7 @@ class Binaural16DService : Service() {
                     statusListener?.invoke(false, false, "Switched to Pure 16D playback", false)
                 }
                 val proc = getProcessorForSampleRate(48_000)
-                proc.setWetOnlyMode(false)
+                proc.setLiveMode(false)
                 val title = intent.getStringExtra(EXTRA_TITLE) ?: "Pure 16D Audio playing"
                 startForegroundCompat(isProjection = false, subtitle = title)
                 acquireWakeLock()
@@ -316,13 +294,11 @@ class Binaural16DService : Service() {
         const val NOTIFICATION_ID = 1601
         const val ACTION_START_CAPTURE = "com.example.action.START_CAPTURE"
         const val ACTION_START_PLAYBACK = "com.example.action.START_PLAYBACK"
-        const val ACTION_SET_CAPTURE_MODE = "com.example.action.SET_CAPTURE_MODE"
         const val ACTION_TOGGLE_PAUSE = "com.example.action.TOGGLE_PAUSE"
         const val ACTION_STOP_ALL = "com.example.action.STOP_ALL"
         const val EXTRA_RESULT_CODE = "extra_result_code"
         const val EXTRA_RESULT_DATA = "extra_result_data"
         const val EXTRA_TITLE = "extra_title"
-        const val EXTRA_WET_ONLY = "extra_wet_only"
 
         @Volatile var sharedProcessor = Binaural16DProcessor(48_000)
         var sharedPlayerInstance: Binaural16DAudioPlayer? = null
@@ -336,7 +312,7 @@ class Binaural16DService : Service() {
                 updateParams(current.getParams())
                 updateReverbParams(current.getReverbParams())
                 updateLosslessParams(current.getLosslessParams())
-                setWetOnlyMode(current.isWetOnlyMode())
+                setLiveMode(current.isLiveMode())
             }
             sharedProcessor = next
             return next
