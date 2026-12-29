@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="obsidian">#FF0E0510</color>
+    <color name="plum_surface">#FF210E27</color>
+    <color name="cyan_pearl">#FFFFB5A7</color>
+    <color name="orchid">#FFE58CFF</color>
+    <color name="amber_silk">#FFFFD8A8</color>
+    <color name="emerald_live">#FF5CF2C4</color>
+    <color name="coral_alert">#FFFF6B8B</color>
+</resources>

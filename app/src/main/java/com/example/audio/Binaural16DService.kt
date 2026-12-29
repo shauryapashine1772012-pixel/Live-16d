@@ -1,0 +1,283 @@
+package com.example.audio
+
+import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import androidx.core.app.NotificationCompat
+import com.example.MainActivity
+import com.example.R
+
+/**
+ * Persistent foreground service keeping both Live Apps capture and My Song / Test 16D
+ * audio engines alive smoothly in the background with PARTIAL_WAKE_LOCK and notification controls.
+ */
+class Binaural16DService : Service() {
+
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var mediaProjection: MediaProjection? = null
+    private var captureEngine: LiveCapture16DEngine? = null
+    private var isCaptureRunning = false
+    private var isCapturePaused = false
+
+    override fun onCreate() {
+        super.onCreate()
+        createNotificationChannel()
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Live16D::AudioEngine")?.apply {
+            setReferenceCounted(false)
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_START_CAPTURE -> {
+                val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
+                val resultData: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(EXTRA_RESULT_DATA)
+                }
+                startForegroundCompat(isProjection = true, subtitle = "Live Apps Anti-Double 16D active")
+                acquireWakeLock()
+
+                if (resultData == null || resultCode != Activity.RESULT_OK) {
+                    statusListener?.invoke(false, false, "Screen/audio capture cancelled", false)
+                    stopSelfSafely()
+                    return START_NOT_STICKY
+                }
+
+                // Prevent player overlap when starting Live Apps capture
+                sharedPlayerInstance?.stopAll()
+                sharedProcessor.setWetOnlyMode(true)
+
+                val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+                val projection = try {
+                    mpm?.getMediaProjection(resultCode, resultData)
+                } catch (_: SecurityException) {
+                    statusListener?.invoke(false, false, "Permission denied by Android", false)
+                    stopSelfSafely()
+                    return START_NOT_STICKY
+                }
+
+                if (projection == null) {
+                    statusListener?.invoke(false, false, "MediaProjection unavailable", false)
+                    stopSelfSafely()
+                    return START_NOT_STICKY
+                }
+
+                mediaProjection = projection
+                projection.registerCallback(object : MediaProjection.Callback() {
+                    override fun onStop() {
+                        captureEngine?.stop(nonBlocking = true)
+                        isCaptureRunning = false
+                        isCapturePaused = false
+                        statusListener?.invoke(false, false, "Live capture ended", false)
+                        stopSelfSafely()
+                    }
+                }, null)
+
+                val engine = LiveCapture16DEngine(sharedProcessor) { active, status, silentHint ->
+                    isCaptureRunning = active
+                    if (!active) isCapturePaused = false
+                    statusListener?.invoke(active, isCapturePaused, status, silentHint)
+                    if (active) {
+                        updateNotification(isProjection = true, subtitle = status, paused = isCapturePaused)
+                    }
+                }
+                captureEngine = engine
+                val started = engine.start(projection)
+                if (!started) {
+                    stopSelfSafely()
+                }
+            }
+
+            ACTION_TOGGLE_PAUSE -> {
+                if (isCaptureRunning) {
+                    isCapturePaused = !isCapturePaused
+                    captureEngine?.setPaused(isCapturePaused)
+                    val label = if (isCapturePaused) "Paused · Tap Resume" else "Anti-Double Mode ON"
+                    statusListener?.invoke(true, isCapturePaused, label, false)
+                    updateNotification(isProjection = true, subtitle = label, paused = isCapturePaused)
+                } else {
+                    sharedPlayerInstance?.let { player ->
+                        if (player.isSongCurrentlyPlaying()) {
+                            player.toggleSongPlayPause()
+                        } else if (player.isTestCurrentlyPlaying()) {
+                            player.toggleTestAudio()
+                        }
+                    }
+                }
+            }
+
+            ACTION_START_PLAYBACK -> {
+                val title = intent.getStringExtra(EXTRA_TITLE) ?: "Pure 16D Audio playing"
+                startForegroundCompat(isProjection = false, subtitle = title)
+                acquireWakeLock()
+            }
+
+            ACTION_STOP_ALL -> {
+                stopAllEngines()
+                stopSelfSafely()
+            }
+        }
+        return START_STICKY
+    }
+
+    private fun stopAllEngines() {
+        captureEngine?.stop(nonBlocking = true)
+        captureEngine = null
+        isCaptureRunning = false
+        isCapturePaused = false
+        try {
+            mediaProjection?.stop()
+        } catch (_: Exception) {
+        }
+        mediaProjection = null
+        sharedPlayerInstance?.stopAll()
+        statusListener?.invoke(false, false, "Ready for Live Apps capture", false)
+    }
+
+    private fun stopSelfSafely() {
+        releaseWakeLock()
+        try {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } catch (_: Exception) {
+        }
+        stopSelf()
+    }
+
+    private fun acquireWakeLock() {
+        try {
+            if (wakeLock?.isHeld == false) {
+                wakeLock?.acquire(4 * 60 * 60 * 1000L)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun releaseWakeLock() {
+        try {
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun startForegroundCompat(isProjection: Boolean, subtitle: String) {
+        val notification = buildNotification(subtitle, paused = false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val type = if (isProjection) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            } else {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            }
+            startForeground(NOTIFICATION_ID, notification, type)
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun updateNotification(isProjection: Boolean, subtitle: String, paused: Boolean) {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        nm?.notify(NOTIFICATION_ID, buildNotification(subtitle, paused))
+    }
+
+    private fun buildNotification(subtitle: String, paused: Boolean): Notification {
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val openPending = PendingIntent.getActivity(
+            this,
+            0,
+            openIntent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        val toggleIntent = Intent(this, Binaural16DService::class.java).apply {
+            action = ACTION_TOGGLE_PAUSE
+        }
+        val togglePending = PendingIntent.getService(
+            this,
+            1,
+            toggleIntent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        val stopIntent = Intent(this, Binaural16DService::class.java).apply {
+            action = ACTION_STOP_ALL
+        }
+        val stopPending = PendingIntent.getService(
+            this,
+            2,
+            stopIntent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_lock_silent_mode_off)
+            .setContentTitle(getString(R.string.app_name))
+            .setContentText(subtitle)
+            .setContentIntent(openPending)
+            .setOngoing(true)
+            .setSilent(true)
+            .addAction(
+                if (paused) android.R.drawable.ic_media_play else android.R.drawable.ic_media_pause,
+                getString(if (paused) R.string.action_resume else R.string.action_pause),
+                togglePending
+            )
+            .addAction(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                getString(R.string.action_stop),
+                stopPending
+            )
+            .build()
+    }
+
+    private fun createNotificationChannel() {
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            getString(R.string.notification_channel_name),
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = getString(R.string.notification_channel_desc)
+            setShowBadge(false)
+        }
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        nm?.createNotificationChannel(channel)
+    }
+
+    override fun onDestroy() {
+        stopAllEngines()
+        releaseWakeLock()
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    companion object {
+        const val CHANNEL_ID = "live_16d_engine_channel"
+        const val NOTIFICATION_ID = 1601
+        const val ACTION_START_CAPTURE = "com.example.action.START_CAPTURE"
+        const val ACTION_START_PLAYBACK = "com.example.action.START_PLAYBACK"
+        const val ACTION_TOGGLE_PAUSE = "com.example.action.TOGGLE_PAUSE"
+        const val ACTION_STOP_ALL = "com.example.action.STOP_ALL"
+        const val EXTRA_RESULT_CODE = "extra_result_code"
+        const val EXTRA_RESULT_DATA = "extra_result_data"
+        const val EXTRA_TITLE = "extra_title"
+
+        val sharedProcessor = Binaural16DProcessor(48_000)
+        var sharedPlayerInstance: Binaural16DAudioPlayer? = null
+        var statusListener: ((active: Boolean, paused: Boolean, status: String, silentHint: Boolean) -> Unit)? = null
+    }
+}

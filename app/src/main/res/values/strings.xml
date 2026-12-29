@@ -1,0 +1,14 @@
+<resources>
+    <string name="app_name">Live 16D</string>
+    <string name="notification_channel_name">Live 16D Audio Engine</string>
+    <string name="notification_channel_desc">Keeps real-time 16D binaural spatial audio active in the background</string>
+    <string name="action_pause">Pause</string>
+    <string name="action_resume">Resume</string>
+    <string name="action_stop">Stop</string>
+    <string name="tab_16d">16D</string>
+    <string name="tab_theme">Theme</string>
+    <string name="cd_headphone_icon">Headphones icon</string>
+    <string name="cd_wallpaper_preview">Current wallpaper preview</string>
+    <string name="cd_toggle_loop">Toggle song loop</string>
+    <string name="cd_reset_defaults">Reset 16D settings to defaults</string>
+</resources>
