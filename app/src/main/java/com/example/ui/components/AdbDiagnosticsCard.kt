@@ -86,7 +86,7 @@ fun AdbDiagnosticsCard(
         StudioSectionHeader(
             icon = Icons.Rounded.Terminal,
             title = "ADB & Permissions",
-            subtitle = "${report.grantedCount}/${report.totalCount} active · Android ${report.androidVersion} (API ${report.apiLevel})",
+            subtitle = "Android 11 & below · ${report.grantedCount}/${report.totalCount} active (API ${report.apiLevel})",
             accentColor = if (report.allRequiredGranted) EmeraldLive else AmberSilk,
             trailing = {
                 IconButton(
@@ -106,7 +106,7 @@ fun AdbDiagnosticsCard(
         Spacer(Modifier.height(10.dp))
 
         Text(
-            text = "Real-time permission check for package ${report.packageName}. Run these ADB commands via PC, Termux, LADB, or Shizuku for lag-free background & auto-capture access.",
+            text = "Android 11 & below permission check for ${report.packageName}. Run these ADB commands via PC, Termux, or LADB for smooth background capture.",
             style = MaterialTheme.typography.bodySmall,
             color = TextSecondary
         )

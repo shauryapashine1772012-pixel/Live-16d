@@ -19,11 +19,14 @@ class LightweightReverb(private val sampleRate: Int = 48_000) {
 
         fun process(input: Double, feedback: Double, damp: Double): Double {
             val out = buffer[idx].toDouble()
-            filterStore = out * (1.0 - damp) + filterStore * damp
-            buffer[idx] = (input + filterStore * feedback).toFloat()
+            val safeOut = if (out.isFinite()) out else 0.0
+            filterStore = safeOut * (1.0 - damp) + filterStore * damp
+            if (!filterStore.isFinite()) filterStore = 0.0
+            val next = (input + filterStore * feedback).coerceIn(-2.0, 2.0)
+            buffer[idx] = next.toFloat()
             idx++
             if (idx >= buffer.size) idx = 0
-            return out
+            return safeOut
         }
 
         fun reset() {
@@ -38,9 +41,10 @@ class LightweightReverb(private val sampleRate: Int = 48_000) {
         private var idx = 0
 
         fun process(input: Double, coeff: Double): Double {
-            val bufOut = buffer[idx].toDouble()
-            val out = -coeff * input + bufOut
-            buffer[idx] = (input + coeff * out).toFloat()
+            val rawBuf = buffer[idx].toDouble()
+            val bufOut = if (rawBuf.isFinite()) rawBuf else 0.0
+            val out = (-coeff * input + bufOut).coerceIn(-2.0, 2.0)
+            buffer[idx] = (input + coeff * out).coerceIn(-2.0, 2.0).toFloat()
             idx++
             if (idx >= buffer.size) idx = 0
             return out
@@ -123,7 +127,7 @@ class LightweightReverb(private val sampleRate: Int = 48_000) {
             return
         }
         targetWet = params.mix.toDouble().coerceIn(0.0, 0.85)
-        targetFeedback = 0.48 + params.roomSize.toDouble().coerceIn(0.0, 1.0) * 0.36
+        targetFeedback = 0.44 + params.roomSize.toDouble().coerceIn(0.0, 1.0) * 0.36
         targetDamp = 0.76 - params.tone.toDouble().coerceIn(0.0, 1.0) * 0.56
         targetWidth = params.stereoWidth.toDouble().coerceIn(0.0, 1.0)
         targetDiffusion = 0.22 + params.diffusion.toDouble().coerceIn(0.0, 1.0) * 0.48
@@ -199,8 +203,8 @@ class LightweightReverb(private val sampleRate: Int = 48_000) {
         hpX1R = inR
         hpY1R = hpR
 
-        val sendL = (hpL * 0.78 + hpR * 0.22) * 0.68
-        val sendR = (hpR * 0.78 + hpL * 0.22) * 0.68
+        val sendL = (hpL * 0.78 + hpR * 0.22) * 0.52
+        val sendR = (hpR * 0.78 + hpL * 0.22) * 0.52
 
         preDelayBufL[preWriteIdx] = sendL.toFloat()
         preDelayBufR[preWriteIdx] = sendR.toFloat()
@@ -248,12 +252,12 @@ class LightweightReverb(private val sampleRate: Int = 48_000) {
         val spreadR = midW - sideW
 
         if (wetOnlyMode) {
-            val wetGain = smoothWet * 1.45
+            val wetGain = smoothWet * 0.90
             outPair[0] = spreadL * wetGain
             outPair[1] = spreadR * wetGain
         } else {
             val dryGain = 1.0 - smoothWet * 0.24
-            val wetGain = smoothWet * 0.92
+            val wetGain = smoothWet * 0.78
             outPair[0] = inL * dryGain + spreadL * wetGain
             outPair[1] = inR * dryGain + spreadR * wetGain
         }

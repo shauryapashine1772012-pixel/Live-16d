@@ -53,7 +53,7 @@ data class Live16DUiState(
 class HexaViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repo = AudioPreferencesRepository(application)
-    private val processor = Binaural16DService.sharedProcessor
+    private val processor get() = Binaural16DService.sharedProcessor
 
     private val _uiState = MutableStateFlow(
         Live16DUiState(adbReport = AdbDiagnosticsHelper.inspect(application))
@@ -66,7 +66,7 @@ class HexaViewModel(application: Application) : AndroidViewModel(application) {
         val existing = Binaural16DService.sharedPlayerInstance
         player = existing ?: Binaural16DAudioPlayer(
             context = application.applicationContext,
-            processor = processor,
+            processor = Binaural16DService.sharedProcessor,
             onSongStateChanged = { song ->
                 _uiState.update { it.copy(songState = song) }
             },

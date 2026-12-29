@@ -23,6 +23,7 @@ data class AdbDiagnosticsReport(
     val androidVersion: String = "",
     val apiLevel: Int = 0,
     val captureSupported: Boolean = false,
+    val adbSupported: Boolean = false,
     val items: List<AdbPermissionItem> = emptyList(),
     val combinedAdbScript: String = ""
 ) {
@@ -32,8 +33,8 @@ data class AdbDiagnosticsReport(
 }
 
 /**
- * Inspects real Android permission, AppOps, battery exemption, and AudioPlaybackCapture
- * states so users can diagnose Live Apps issues and copy exact package-scoped ADB commands.
+ * ADB & AppOps diagnostics scoped strictly to Android 11 and below (API <= 30).
+ * Hidden automatically on Android 12+ (API 31+).
  */
 object AdbDiagnosticsHelper {
 
@@ -41,20 +42,24 @@ object AdbDiagnosticsHelper {
         val pkg = context.packageName
         val api = Build.VERSION.SDK_INT
         val captureSupported = api >= Build.VERSION_CODES.Q
+        val adbSupported = api <= Build.VERSION_CODES.R
+
+        if (!adbSupported) {
+            return AdbDiagnosticsReport(
+                packageName = pkg,
+                androidVersion = Build.VERSION.RELEASE ?: "?",
+                apiLevel = api,
+                captureSupported = captureSupported,
+                adbSupported = false,
+                items = emptyList(),
+                combinedAdbScript = ""
+            )
+        }
 
         val recordGranted = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
-
-        val notifGranted = if (api >= Build.VERSION_CODES.TIRAMISU) {
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-        } else {
-            true
-        }
 
         val projectMediaGranted = checkAppOp(context, "android:project_media")
 
@@ -70,7 +75,7 @@ object AdbDiagnosticsHelper {
             AdbPermissionItem(
                 id = "capture_api",
                 title = "AudioPlaybackCapture API",
-                detail = if (captureSupported) "Android ${Build.VERSION.RELEASE} (API $api) supports Live Apps" else "Requires Android 10+ (API 29+)",
+                detail = if (captureSupported) "Android ${Build.VERSION.RELEASE} (API $api) supports Live Apps" else "Requires Android 10–11 (API 29–30)",
                 granted = captureSupported,
                 requiredForLiveApps = true,
                 adbCommand = null
@@ -86,23 +91,15 @@ object AdbDiagnosticsHelper {
             AdbPermissionItem(
                 id = "project_media",
                 title = "PROJECT_MEDIA (AppOps)",
-                detail = if (projectMediaGranted) "Allowed — MediaProjection auto-permitted" else "Prompt/Restricted — allow via ADB to skip popups",
+                detail = if (projectMediaGranted) "Allowed — MediaProjection permitted" else "Prompt/Restricted — allow via ADB for smooth capture",
                 granted = projectMediaGranted,
                 requiredForLiveApps = false,
                 adbCommand = "adb shell cmd appops set $pkg PROJECT_MEDIA allow"
             ),
             AdbPermissionItem(
-                id = "notifications",
-                title = "POST_NOTIFICATIONS",
-                detail = if (notifGranted) "Granted — background controls visible" else "Denied — needed for notification Pause/Stop",
-                granted = notifGranted,
-                requiredForLiveApps = false,
-                adbCommand = "adb shell pm grant $pkg android.permission.POST_NOTIFICATIONS"
-            ),
-            AdbPermissionItem(
                 id = "battery",
                 title = "Unrestricted Battery",
-                detail = if (batteryUnrestricted) "Whitelisted — won't stop in background" else "Optimized — whitelist to stop background lag/kills",
+                detail = if (batteryUnrestricted) "Whitelisted — won't stop in background" else "Optimized — whitelist to prevent background kills",
                 granted = batteryUnrestricted,
                 requiredForLiveApps = false,
                 adbCommand = "adb shell dumpsys deviceidle whitelist +$pkg"
@@ -110,7 +107,7 @@ object AdbDiagnosticsHelper {
             AdbPermissionItem(
                 id = "secure_settings",
                 title = "WRITE_SECURE_SETTINGS (Optional)",
-                detail = if (writeSecureGranted) "Granted via ADB" else "Optional advanced ADB flag",
+                detail = if (writeSecureGranted) "Granted via ADB" else "Optional advanced flag for Android 11 & below",
                 granted = writeSecureGranted,
                 requiredForLiveApps = false,
                 adbCommand = "adb shell pm grant $pkg android.permission.WRITE_SECURE_SETTINGS"
@@ -120,7 +117,6 @@ object AdbDiagnosticsHelper {
         val script = buildString {
             appendLine("adb shell pm grant $pkg android.permission.RECORD_AUDIO")
             appendLine("adb shell cmd appops set $pkg PROJECT_MEDIA allow")
-            appendLine("adb shell pm grant $pkg android.permission.POST_NOTIFICATIONS")
             appendLine("adb shell dumpsys deviceidle whitelist +$pkg")
             append("adb shell cmd appops set $pkg RUN_ANY_IN_BACKGROUND allow")
         }
@@ -130,6 +126,7 @@ object AdbDiagnosticsHelper {
             androidVersion = Build.VERSION.RELEASE ?: "?",
             apiLevel = api,
             captureSupported = captureSupported,
+            adbSupported = true,
             items = items,
             combinedAdbScript = script
         )

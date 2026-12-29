@@ -96,7 +96,9 @@ class Binaural16DService : Service() {
                     }
                 }, null)
 
-                val engine = LiveCapture16DEngine(sharedProcessor) { active, status, silentHint ->
+                val engine = LiveCapture16DEngine(
+                    processorProvider = { sampleRate -> getProcessorForSampleRate(sampleRate) }
+                ) { active, status, silentHint ->
                     isCaptureRunning = active
                     if (!active) isCapturePaused = false
                     statusListener?.invoke(active, isCapturePaused, status, silentHint)
@@ -115,6 +117,7 @@ class Binaural16DService : Service() {
                 val wetOnly = intent.getBooleanExtra(EXTRA_WET_ONLY, true)
                 currentWetOnly = wetOnly
                 if (isCaptureRunning) {
+                    captureEngine?.setWetOnlyMode(wetOnly)
                     sharedProcessor.setWetOnlyMode(wetOnly)
                     val label = if (wetOnly) "Anti-Double ON" else "Full 16D ON"
                     statusListener?.invoke(true, isCapturePaused, label, false)
@@ -152,7 +155,8 @@ class Binaural16DService : Service() {
                     stopCaptureOnly()
                     statusListener?.invoke(false, false, "Switched to Pure 16D playback", false)
                 }
-                sharedProcessor.setWetOnlyMode(false)
+                val proc = getProcessorForSampleRate(48_000)
+                proc.setWetOnlyMode(false)
                 val title = intent.getStringExtra(EXTRA_TITLE) ?: "Pure 16D Audio playing"
                 startForegroundCompat(isProjection = false, subtitle = title)
                 acquireWakeLock()
@@ -320,8 +324,22 @@ class Binaural16DService : Service() {
         const val EXTRA_TITLE = "extra_title"
         const val EXTRA_WET_ONLY = "extra_wet_only"
 
-        val sharedProcessor = Binaural16DProcessor(48_000)
+        @Volatile var sharedProcessor = Binaural16DProcessor(48_000)
         var sharedPlayerInstance: Binaural16DAudioPlayer? = null
         var statusListener: ((active: Boolean, paused: Boolean, status: String, silentHint: Boolean) -> Unit)? = null
+
+        @Synchronized
+        fun getProcessorForSampleRate(sampleRate: Int): Binaural16DProcessor {
+            val current = sharedProcessor
+            if (current.sampleRate == sampleRate) return current
+            val next = Binaural16DProcessor(sampleRate).apply {
+                updateParams(current.getParams())
+                updateReverbParams(current.getReverbParams())
+                updateLosslessParams(current.getLosslessParams())
+                setWetOnlyMode(current.isWetOnlyMode())
+            }
+            sharedProcessor = next
+            return next
+        }
     }
 }

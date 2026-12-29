@@ -296,6 +296,8 @@ fun HomeScreen(
                                 text = when {
                                     state.captureDrmSilentHint ->
                                         "No capturable audio detected. Some DRM apps block capture — try YouTube/Games or use My Song for 100% pure 16D."
+                                    state.liveCaptureMode == LiveCaptureMode.ANTI_DOUBLE && !state.reverb.enabled ->
+                                        "Anti-Double ON (zero echo/feedback). Turn ON Reverb below for wide 16D space, or pick Full 16D with source muted."
                                     else -> state.liveCaptureMode.subtitle
                                 },
                                 style = MaterialTheme.typography.bodySmall,
@@ -698,12 +700,14 @@ fun HomeScreen(
                 }
             }
 
-            // 7. Real ADB & Permissions Diagnostics Panel
-            item {
-                AdbDiagnosticsCard(
-                    report = state.adbReport,
-                    onRefresh = onRefreshAdb
-                )
+            // 7. Real ADB & Permissions Diagnostics Panel (Android 11 & below only)
+            if (state.adbReport.adbSupported) {
+                item {
+                    AdbDiagnosticsCard(
+                        report = state.adbReport,
+                        onRefresh = onRefreshAdb
+                    )
+                }
             }
 
             // 8. Lossless HD Audio Card (lowest bottom position)

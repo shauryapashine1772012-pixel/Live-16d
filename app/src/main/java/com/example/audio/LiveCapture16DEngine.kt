@@ -21,12 +21,14 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 
 /**
- * Low-latency real-time AudioPlaybackCapture engine for Android 10+.
- * Uses Anti-Double Wet-Only Mode so Android's original app playback is never doubled,
- * preserves odd-sample L/R carry alignment, and zeroes buffers during silence bypass.
+ * Low-latency, feedback-proof real-time AudioPlaybackCapture engine for Android 10+.
+ * Uses a double firewall against self-capture howling/screaming loops:
+ *  1) AudioPlaybackCaptureConfiguration.excludeUid(Process.myUid())
+ *  2) AudioAttributes.ALLOW_CAPTURE_BY_NONE on our output AudioTrack
+ * Also preserves odd-sample L/R carry alignment and zeroes buffers during silence bypass.
  */
 class LiveCapture16DEngine(
-    private val processor: Binaural16DProcessor,
+    private val processorProvider: (sampleRate: Int) -> Binaural16DProcessor,
     private val onStatusChanged: (active: Boolean, status: String, silentHint: Boolean) -> Unit
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -34,6 +36,7 @@ class LiveCapture16DEngine(
     private var captureJob: Job? = null
     private var audioRecord: AudioRecord? = null
     private var audioTrack: AudioTrack? = null
+    private var activeProcessor: Binaural16DProcessor? = null
     private val isRunning = AtomicBoolean(false)
     private val stopDispatched = AtomicBoolean(false)
 
@@ -41,7 +44,11 @@ class LiveCapture16DEngine(
 
     fun setPaused(isPaused: Boolean) {
         paused = isPaused
-        processor.setPaused(isPaused)
+        activeProcessor?.setPaused(isPaused)
+    }
+
+    fun setWetOnlyMode(wetOnly: Boolean) {
+        activeProcessor?.setWetOnlyMode(wetOnly)
     }
 
     @SuppressLint("MissingPermission")
@@ -53,10 +60,11 @@ class LiveCapture16DEngine(
         stop(nonBlocking = false)
         stopDispatched.set(false)
 
+        // Exclude our own UID so Android can NEVER feed our output back into AudioRecord (stops screaming loop!)
         val captureConfig = AudioPlaybackCaptureConfiguration.Builder(projection)
             .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
             .addMatchingUsage(AudioAttributes.USAGE_GAME)
-            .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+            .excludeUid(Process.myUid())
             .build()
 
         val chosenRate = pickSupportedSampleRate(captureConfig) ?: run {
@@ -68,7 +76,7 @@ class LiveCapture16DEngine(
             chosenRate,
             AudioFormat.CHANNEL_IN_STEREO,
             AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(chosenRate / 12)
+        ).coerceAtLeast(chosenRate / 10)
 
         val record = try {
             AudioRecord.Builder()
@@ -97,21 +105,24 @@ class LiveCapture16DEngine(
             chosenRate,
             AudioFormat.CHANNEL_OUT_STEREO,
             AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(chosenRate / 12)
+        ).coerceAtLeast(chosenRate / 10)
+
+        // Double firewall: forbid ANY AudioPlaybackCapture session from capturing our output AudioTrack!
+        val attrBuilder = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            attrBuilder.setAllowedCapturePolicy(AudioAttributes.ALLOW_CAPTURE_BY_NONE)
+        }
 
         val trackBuilder = AudioTrack.Builder()
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build()
-            )
+            .setAudioAttributes(attrBuilder.build())
             .setAudioFormat(
                 AudioFormat.Builder()
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(chosenRate)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
-                        .build()
+                    .setSampleRate(chosenRate)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
+                    .build()
             )
             .setBufferSizeInBytes(minPlayBuf * 2)
             .setTransferMode(AudioTrack.MODE_STREAM)
@@ -126,13 +137,19 @@ class LiveCapture16DEngine(
             dispatchStatus(false, "AudioTrack could not initialize", false)
             return false
         }
+        try {
+            track.setVolume(1.0f)
+        } catch (_: Exception) {
+        }
 
+        val proc = processorProvider(chosenRate)
+        activeProcessor = proc
         audioRecord = record
         audioTrack = track
         paused = false
-        processor.setWetOnlyMode(wetOnly)
-        processor.setPaused(false)
-        processor.resetState()
+        proc.setWetOnlyMode(wetOnly)
+        proc.setPaused(false)
+        proc.resetState()
         isRunning.set(true)
 
         val modeLabel = if (wetOnly) "Anti-Double ON" else "Full 16D ON"
@@ -154,7 +171,7 @@ class LiveCapture16DEngine(
                 dispatchStatus(true, "$modeLabel · ${chosenRate / 1000} kHz", false)
 
                 while (isActive && isRunning.get()) {
-                    val read = record.read(readBuf, 0, chunkShorts)
+                    val read = record.read(readBuf, 0, chunkShorts, AudioRecord.READ_BLOCKING)
                     if (read <= 0) {
                         if (read == AudioRecord.ERROR_INVALID_OPERATION || read == AudioRecord.ERROR_BAD_VALUE) {
                             break
@@ -189,7 +206,7 @@ class LiveCapture16DEngine(
                         if (a > maxAmp) maxAmp = a
                     }
 
-                    if (maxAmp < 14) {
+                    if (maxAmp < 12) {
                         silentFrames += usableSamples / 2
                         alignedBuf.fill(0, 0, usableSamples)
                         if (silentFrames > chosenRate * 3L && !silenceHintSent) {
@@ -210,8 +227,8 @@ class LiveCapture16DEngine(
 
                     if (!paused) {
                         val frames = usableSamples / 2
-                        processor.processStereoShorts(alignedBuf, outBuf, frames)
-                        track.write(outBuf, 0, usableSamples)
+                        proc.processStereoShorts(alignedBuf, outBuf, frames)
+                        track.write(outBuf, 0, usableSamples, AudioTrack.WRITE_BLOCKING)
                     }
                 }
             } catch (e: Exception) {
@@ -264,6 +281,7 @@ class LiveCapture16DEngine(
         paused = false
         captureJob?.cancel()
         captureJob = null
+        activeProcessor = null
         if (nonBlocking) {
             scope.launch { cleanupResources() }
         } else {
